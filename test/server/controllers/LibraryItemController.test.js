@@ -299,4 +299,95 @@ describe('LibraryItemController', () => {
       expect(fakeRes.sendStatus.calledWith(403)).to.be.true
     })
   })
+
+  describe('podcast filename format validation', () => {
+    let podcastLibraryItemId
+    let podcastId
+
+    const podcastUser = () => ({
+      username: 'podcaster',
+      canUpdate: true,
+      checkCanAccessLibraryItem() {
+        return true
+      }
+    })
+
+    beforeEach(async () => {
+      const lib = await Database.libraryModel.create({ name: 'Podcast Lib', mediaType: 'podcast' })
+      const folder = await Database.libraryFolderModel.create({ path: '/podcasts', libraryId: lib.id })
+      const podcast = await Database.podcastModel.create({ title: 'Test Podcast', tags: [], genres: [], autoDownloadEpisodes: false })
+      podcastId = podcast.id
+      const li = await Database.libraryItemModel.create({
+        libraryFiles: [],
+        mediaId: podcast.id,
+        mediaType: 'podcast',
+        libraryId: lib.id,
+        libraryFolderId: folder.id
+      })
+      podcastLibraryItemId = li.id
+    })
+
+    it('updateMedia rejects a non-string filenameFormat with 400', async () => {
+      const libraryItem = await Database.libraryItemModel.getExpandedById(podcastLibraryItemId)
+
+      const sendSpy = sinon.spy()
+      const statusSpy = sinon.spy(() => ({ send: sendSpy }))
+      const fakeReq = {
+        query: {},
+        body: { filenameFormat: 123 },
+        libraryItem
+      }
+      const fakeRes = {
+        status: statusSpy,
+        json: sinon.spy()
+      }
+      await LibraryItemController.updateMedia.bind(apiRouter)(fakeReq, fakeRes)
+
+      expect(statusSpy.calledWith(400)).to.be.true
+      expect(sendSpy.calledWith('Invalid filename format')).to.be.true
+      expect(fakeRes.json.called).to.be.false
+
+      const podcast = await Database.podcastModel.findByPk(podcastId)
+      expect(podcast.filenameFormat ?? '').to.equal('')
+    })
+
+    it('updateMedia accepts a string filenameFormat and persists it', async () => {
+      const libraryItem = await Database.libraryItemModel.getExpandedById(podcastLibraryItemId)
+      libraryItem.saveMetadataFile = sinon.stub()
+
+      const fakeReq = {
+        query: {},
+        body: { filenameFormat: '%S - %T' },
+        libraryItem
+      }
+      const fakeRes = {
+        json: sinon.spy(),
+        status: sinon.spy()
+      }
+      await LibraryItemController.updateMedia.bind(apiRouter)(fakeReq, fakeRes)
+
+      expect(fakeRes.json.calledOnce).to.be.true
+      const payload = fakeRes.json.firstCall.args[0]
+      expect(payload.updated).to.be.true
+      expect(payload.libraryItem.media.filenameFormat).to.equal('%S - %T')
+
+      const podcast = await Database.podcastModel.findByPk(podcastId)
+      expect(podcast.filenameFormat).to.equal('%S - %T')
+    })
+
+    it('batchUpdate skips items with a non-string filenameFormat', async () => {
+      const fakeRes = { sendStatus: sinon.spy(), json: sinon.spy() }
+      const fakeReq = {
+        user: podcastUser(),
+        body: [{ id: podcastLibraryItemId, mediaPayload: { filenameFormat: 123 } }]
+      }
+      await LibraryItemController.batchUpdate.bind(apiRouter)(fakeReq, fakeRes)
+
+      expect(fakeRes.json.calledOnce).to.be.true
+      expect(fakeRes.json.firstCall.args[0].updates).to.equal(0)
+
+      const podcast = await Database.podcastModel.findByPk(podcastId)
+      expect(podcast.filenameFormat ?? '').to.equal('')
+    })
+  })
 })

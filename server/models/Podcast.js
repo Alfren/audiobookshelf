@@ -54,6 +54,8 @@ class Podcast extends Model {
     /** @type {number} */
     this.maxNewEpisodesToDownload
     /** @type {string} */
+    this.filenameFormat
+    /** @type {string} */
     this.coverPath
     /** @type {string[]} */
     this.tags
@@ -113,6 +115,7 @@ class Podcast extends Model {
         lastEpisodeCheck: new Date(),
         maxEpisodesToKeep: 0,
         maxNewEpisodesToDownload: 3,
+        filenameFormat: typeof payload.filenameFormat === 'string' ? payload.filenameFormat : '',
         tags,
         genres
       },
@@ -151,6 +154,7 @@ class Podcast extends Model {
         lastEpisodeCheck: DataTypes.DATE,
         maxEpisodesToKeep: DataTypes.INTEGER,
         maxNewEpisodesToDownload: DataTypes.INTEGER,
+        filenameFormat: DataTypes.STRING,
         coverPath: DataTypes.STRING,
         tags: DataTypes.JSON,
         genres: DataTypes.JSON,
@@ -280,6 +284,11 @@ class Podcast extends Model {
     }
     if (typeof payload.lastEpisodeCheck === 'number' && payload.lastEpisodeCheck !== this.lastEpisodeCheck?.valueOf()) {
       this.lastEpisodeCheck = payload.lastEpisodeCheck
+      hasUpdates = true
+    }
+    if (typeof payload.filenameFormat === 'string' && payload.filenameFormat !== this.filenameFormat) {
+      // filename format is validated in the controller
+      this.filenameFormat = payload.filenameFormat
       hasUpdates = true
     }
 
@@ -447,7 +456,8 @@ class Podcast extends Model {
       autoDownloadSchedule: this.autoDownloadSchedule,
       lastEpisodeCheck: this.lastEpisodeCheck?.valueOf() || null,
       maxEpisodesToKeep: this.maxEpisodesToKeep,
-      maxNewEpisodesToDownload: this.maxNewEpisodesToDownload
+      maxNewEpisodesToDownload: this.maxNewEpisodesToDownload,
+      filenameFormat: this.filenameFormat ?? ''
     }
   }
 
@@ -469,6 +479,7 @@ class Podcast extends Model {
       lastEpisodeCheck: this.lastEpisodeCheck?.valueOf() || null,
       maxEpisodesToKeep: this.maxEpisodesToKeep,
       maxNewEpisodesToDownload: this.maxNewEpisodesToDownload,
+      filenameFormat: this.filenameFormat ?? '',
       size: this.size
     }
   }

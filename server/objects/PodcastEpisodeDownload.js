@@ -3,6 +3,19 @@ const uuidv4 = require('uuid').v4
 const { sanitizeFilename, filePathToPOSIX } = require('../utils/fileUtils')
 const globals = require('../utils/globals')
 
+/**
+ * Characters that may separate filename format tokens. When a token is dropped
+ * because its data is missing, a single following separator character is dropped too.
+ */
+const FORMAT_SEPARATORS = [' ', '_', '-', '.']
+
+/**
+ * Matches a run of separator characters (used to collapse separators left behind
+ * by dropped format tokens)
+ */
+const FORMAT_SEPARATOR_RUN_RE = /([\s_.-])[\s_.-]+/g
+const FORMAT_EDGE_SEPARATORS_RE = /^[\s_.-]+|[\s_.-]+$/g
+
 class PodcastEpisodeDownload {
   constructor() {
     this.id = null
@@ -81,11 +94,123 @@ class PodcastEpisodeDownload {
   }
 
   /**
+   * Podcast filename format configured on this podcast's media, e.g. "%S - %E - %T".
+   * An empty (or non-string) format means the episode title is used as the filename,
+   * which is the default behavior.
+   *
+   * @returns {string}
+   */
+  get filenameFormat() {
+    const format = this.libraryItem?.media?.filenameFormat
+    return typeof format === 'string' ? format : ''
+  }
+
+  /**
+   * Builds the base filename (without extension or random id appendage) for this download.
+   *
+   * Supported format tokens (case-sensitive):
+   *   %S - season number (itunes:season)
+   *   %E - episode number (itunes:episode)
+   *   %T - episode title
+   *   %D - publish date as YYYY-MM-DD (UTC)
+   *   %Y - publish year (UTC)
+   *   %m - publish month (UTC, zero-padded)
+   *   %d - publish day (UTC, zero-padded)
+   *
+   * Unrecognized % tokens are kept as-is. Numeric tokens are not zero-padded;
+   * use %m/%d (or a literal prefix) for padded numbers.
+   *
+   * @param {string} title - episode title, used when no format is set or the formatted result is empty
+   * @returns {string}
+   */
+  buildBaseFilename(title) {
+    const trimmedTitle = title.trim()
+
+    const format = this.filenameFormat
+    if (!format.trim()) return trimmedTitle
+
+    const formatted = this.applyFilenameFormat(format, this.rssPodcastEpisode)
+    return formatted.trim() || trimmedTitle
+  }
+
+  /**
+   * @param {import('../utils/podcastUtils').RssPodcastEpisode} episode
+   * @returns {Object<string, string|null>} token values keyed by token character, null when the data is missing
+   */
+  getFilenameTokenValues(episode) {
+    const publishedAt = episode.publishedAt
+    const publishDate = typeof publishedAt === 'number' && !isNaN(publishedAt) ? new Date(publishedAt) : null
+    const isoPublishDate = publishDate ? publishDate.toISOString() : null
+
+    const trimmedValue = (value) => {
+      return typeof value === 'string' && value.trim().length ? value.trim() : null
+    }
+
+    return {
+      S: trimmedValue(episode.season),
+      E: trimmedValue(episode.episode),
+      T: trimmedValue(episode.title),
+      D: isoPublishDate ? isoPublishDate.slice(0, 10) : null,
+      Y: isoPublishDate ? String(publishDate.getUTCFullYear()) : null,
+      m: isoPublishDate ? String(publishDate.getUTCMonth() + 1).padStart(2, '0') : null,
+      d: isoPublishDate ? String(publishDate.getUTCDate()).padStart(2, '0') : null
+    }
+  }
+
+  /**
+   * Applies the podcast filename format, substituting tokens with episode data.
+   *
+   * Missing data handling: when a token's data is absent (%S/%E with no season/episode
+   * number, %D/%Y/%m/%d with no valid publish date), the token is dropped together with
+   * the separator character that immediately follows it, if that character is a space,
+   * underscore, hyphen or period. When any token was dropped, runs of separator
+   * characters left behind are collapsed to their first character and leading/trailing
+   * separators are trimmed, so e.g. "%S - %T" degrades to just the title when the
+   * episode has no season.
+   *
+   * @param {string} format
+   * @param {import('../utils/podcastUtils').RssPodcastEpisode} episode
+   * @returns {string} the formatted filename, or '' when every token was dropped
+   */
+  applyFilenameFormat(format, episode) {
+    const tokenValues = this.getFilenameTokenValues(episode)
+
+    let formatted = ''
+    let droppedToken = false
+
+    let index = 0
+    while (index < format.length) {
+      const char = format[index]
+      const nextChar = index + 1 < format.length ? format[index + 1] : null
+
+      if (char === '%' && nextChar && Object.prototype.hasOwnProperty.call(tokenValues, nextChar)) {
+        const value = tokenValues[nextChar]
+        index += 2
+        if (value !== null) {
+          formatted += value
+        } else {
+          // Missing data: drop the token and the separator character that follows it
+          droppedToken = true
+          if (FORMAT_SEPARATORS.includes(format[index])) index += 1
+        }
+        continue
+      }
+
+      formatted += char
+      index += 1
+    }
+
+    if (!droppedToken) return formatted
+
+    return formatted.replace(FORMAT_SEPARATOR_RUN_RE, '$1').replace(FORMAT_EDGE_SEPARATORS_RE, '')
+  }
+
+  /**
    * @param {string} title
    */
   getSanitizedFilename(title) {
     const appendage = this.appendRandomId ? ` (${this.id})` : ''
-    const filename = `${title.trim()}${appendage}.${this.fileExtension}`
+    const filename = `${this.buildBaseFilename(title)}${appendage}.${this.fileExtension}`
     return sanitizeFilename(filename)
   }
 
@@ -107,6 +232,7 @@ class PodcastEpisodeDownload {
   setData(rssPodcastEpisode, libraryItem, isAutoDownload, libraryId) {
     this.id = uuidv4()
     this.rssPodcastEpisode = rssPodcastEpisode
+    this.libraryItem = libraryItem
 
     const url = rssPodcastEpisode.enclosure.url
     if (decodeURIComponent(url) !== url) {
@@ -118,7 +244,6 @@ class PodcastEpisodeDownload {
 
     this.targetFilename = this.getSanitizedFilename(this.rssPodcastEpisode.title || '')
 
-    this.libraryItem = libraryItem
     this.isAutoDownload = isAutoDownload
     this.createdAt = Date.now()
     this.libraryId = libraryId

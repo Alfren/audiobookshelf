@@ -227,6 +227,11 @@ class LibraryItemController {
         Logger.error(`[LibraryItemController] Invalid auto download schedule cron expression "${mediaPayload.autoDownloadSchedule}" for library item "${req.libraryItem.media.title}"`)
         return res.status(400).send('Invalid auto download schedule cron expression')
       }
+
+      if (mediaPayload.filenameFormat !== undefined && typeof mediaPayload.filenameFormat !== 'string') {
+        Logger.error(`[LibraryItemController] Invalid filename format "${mediaPayload.filenameFormat}" for library item "${req.libraryItem.media.title}"`)
+        return res.status(400).send('Invalid filename format')
+      }
     }
 
     let hasUpdates = (await req.libraryItem.media.updateFromRequest(mediaPayload)) || mediaPayload.url
@@ -677,6 +682,11 @@ class LibraryItemController {
 
       if (libraryItem.isPodcast && mediaPayload.autoDownloadSchedule && !cron.validate(mediaPayload.autoDownloadSchedule)) {
         Logger.warn(`[LibraryItemController] Invalid auto download schedule cron expression "${mediaPayload.autoDownloadSchedule}" for library item "${libraryItem.media.title}" - skipping update`)
+        continue
+      }
+
+      if (libraryItem.isPodcast && mediaPayload.filenameFormat !== undefined && typeof mediaPayload.filenameFormat !== 'string') {
+        Logger.warn(`[LibraryItemController] Invalid filename format "${mediaPayload.filenameFormat}" for library item "${libraryItem.media.title}" - skipping update`)
         continue
       }
 
