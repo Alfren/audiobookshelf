@@ -301,6 +301,10 @@ class PodcastController {
       Logger.error(`[PodcastController] Invalid auto download schedule cron expression "${payload.media.autoDownloadSchedule}"`)
       return res.status(400).send('Invalid auto download schedule cron expression')
     }
+    if (payload.media.autoDownloadExclude !== undefined && typeof payload.media.autoDownloadExclude !== 'string') {
+      Logger.error(`[PodcastController] Invalid auto download exclude value`)
+      return res.status(400).send('Invalid auto download exclude value')
+    }
 
     const library = await Database.libraryModel.findByIdWithFolders(payload.libraryId)
     if (!library) {

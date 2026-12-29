@@ -47,6 +47,8 @@ class Podcast extends Model {
     this.autoDownloadEpisodes
     /** @type {string} */
     this.autoDownloadSchedule
+    /** @type {string} */
+    this.autoDownloadExclude
     /** @type {Date} */
     this.lastEpisodeCheck
     /** @type {number} */
@@ -80,6 +82,7 @@ class Podcast extends Model {
     const title = typeof payload.metadata.title === 'string' ? payload.metadata.title : null
     // cron expression validated in controller
     const autoDownloadSchedule = typeof payload.autoDownloadSchedule === 'string' ? payload.autoDownloadSchedule : null
+    const autoDownloadExclude = typeof payload.autoDownloadExclude === 'string' ? payload.autoDownloadExclude : ''
     const genres = Array.isArray(payload.metadata.genres) && payload.metadata.genres.every((g) => typeof g === 'string' && g.length) ? payload.metadata.genres : []
     const tags = Array.isArray(payload.tags) && payload.tags.every((t) => typeof t === 'string' && t.length) ? payload.tags : []
 
@@ -110,6 +113,7 @@ class Podcast extends Model {
         explicit: !!payload.metadata.explicit,
         autoDownloadEpisodes: !!payload.autoDownloadEpisodes,
         autoDownloadSchedule: autoDownloadSchedule || global.ServerSettings.podcastEpisodeSchedule,
+        autoDownloadExclude,
         lastEpisodeCheck: new Date(),
         maxEpisodesToKeep: 0,
         maxNewEpisodesToDownload: 3,
@@ -148,6 +152,10 @@ class Podcast extends Model {
 
         autoDownloadEpisodes: DataTypes.BOOLEAN,
         autoDownloadSchedule: DataTypes.STRING,
+        autoDownloadExclude: {
+          type: DataTypes.TEXT,
+          defaultValue: ''
+        },
         lastEpisodeCheck: DataTypes.DATE,
         maxEpisodesToKeep: DataTypes.INTEGER,
         maxNewEpisodesToDownload: DataTypes.INTEGER,
@@ -276,6 +284,11 @@ class Podcast extends Model {
     if (typeof payload.autoDownloadSchedule === 'string' && payload.autoDownloadSchedule !== this.autoDownloadSchedule) {
       // cron expression validated in controller
       this.autoDownloadSchedule = payload.autoDownloadSchedule
+      hasUpdates = true
+    }
+    if (typeof payload.autoDownloadExclude === 'string' && payload.autoDownloadExclude !== this.autoDownloadExclude) {
+      // newline-separated keywords, validated as a string in the controller
+      this.autoDownloadExclude = payload.autoDownloadExclude
       hasUpdates = true
     }
     if (typeof payload.lastEpisodeCheck === 'number' && payload.lastEpisodeCheck !== this.lastEpisodeCheck?.valueOf()) {
@@ -445,6 +458,7 @@ class Podcast extends Model {
       episodes: this.podcastEpisodes.map((episode) => episode.toOldJSON(libraryItemId)),
       autoDownloadEpisodes: this.autoDownloadEpisodes,
       autoDownloadSchedule: this.autoDownloadSchedule,
+      autoDownloadExclude: this.autoDownloadExclude,
       lastEpisodeCheck: this.lastEpisodeCheck?.valueOf() || null,
       maxEpisodesToKeep: this.maxEpisodesToKeep,
       maxNewEpisodesToDownload: this.maxNewEpisodesToDownload
@@ -466,6 +480,7 @@ class Podcast extends Model {
       numEpisodes: this.podcastEpisodes?.length || 0,
       autoDownloadEpisodes: this.autoDownloadEpisodes,
       autoDownloadSchedule: this.autoDownloadSchedule,
+      autoDownloadExclude: this.autoDownloadExclude,
       lastEpisodeCheck: this.lastEpisodeCheck?.valueOf() || null,
       maxEpisodesToKeep: this.maxEpisodesToKeep,
       maxNewEpisodesToDownload: this.maxNewEpisodesToDownload,

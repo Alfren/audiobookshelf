@@ -301,6 +301,38 @@ function extractPodcastEpisodes(items) {
   return episodes
 }
 
+/**
+ * Parse a podcast's auto-download exclusion field into keywords.
+ *
+ * Keywords are newline-separated (one keyword per line) so keywords may
+ * contain commas or other punctuation. Lines are trimmed and empty lines
+ * are ignored. An empty/undefined field means no exclusions.
+ *
+ * @param {string} [excludeField]
+ * @returns {string[]}
+ */
+module.exports.parseAutoDownloadExclusions = (excludeField) => {
+  if (typeof excludeField !== 'string') return []
+  return excludeField.split('\n').map((keyword) => keyword.trim()).filter((keyword) => keyword.length)
+}
+
+/**
+ * Returns true if an episode title matches any of the exclusion keywords.
+ *
+ * Matching is a case-insensitive substring match on the title, deliberately
+ * NOT regex, to keep user-entered keywords safe and predictable.
+ *
+ * @param {string} episodeTitle
+ * @param {string} [excludeField] - newline-separated keywords, see parseAutoDownloadExclusions
+ * @returns {boolean}
+ */
+module.exports.episodeMatchesExclusions = (episodeTitle, excludeField) => {
+  const keywords = module.exports.parseAutoDownloadExclusions(excludeField)
+  if (!keywords.length) return false
+  const title = (episodeTitle || '').toLowerCase()
+  return keywords.some((keyword) => title.includes(keyword.toLowerCase()))
+}
+
 function cleanPodcastJson(rssJson, excludeEpisodeMetadata) {
   if (!rssJson.channel?.length) {
     Logger.error(`[podcastUtil] Invalid podcast no channel object`)

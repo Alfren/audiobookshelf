@@ -6,7 +6,7 @@ const Watcher = require('../Watcher')
 
 const fs = require('../libs/fsExtra')
 
-const { getPodcastFeed } = require('../utils/podcastUtils')
+const { getPodcastFeed, episodeMatchesExclusions } = require('../utils/podcastUtils')
 const { removeFile, downloadFile, sanitizeFilename, filePathToPOSIX, getFileTimestampsWithIno } = require('../utils/fileUtils')
 const { levenshteinDistance } = require('../utils/index')
 const opmlParser = require('../utils/parsers/parseOPML')
@@ -416,6 +416,16 @@ class PodcastManager {
 
     // Filter new and not already has
     let newEpisodes = feed.episodes.filter((ep) => ep.publishedAt > dateToCheckForEpisodesAfter && !podcastLibraryItem.media.checkHasEpisodeByFeedEpisode(ep))
+
+    // Exclude episodes matching the podcast's auto-download exclusion keywords
+    // (newline-separated, case-insensitive substring match on title). Applied
+    // BEFORE the maxNewEpisodes cap below so excluded episodes do not consume
+    // the quota. This only affects auto-downloads: already downloaded episodes
+    // are not hidden and manual downloads are not blocked.
+    const autoDownloadExclude = podcastLibraryItem.media.autoDownloadExclude
+    if (autoDownloadExclude) {
+      newEpisodes = newEpisodes.filter((ep) => !episodeMatchesExclusions(ep.title, autoDownloadExclude))
+    }
 
     if (maxNewEpisodes > 0) {
       newEpisodes = newEpisodes.slice(0, maxNewEpisodes)
