@@ -280,22 +280,48 @@ class PodcastManager {
   }
 
   /**
-   * Find oldest episode publishedAt and delete the audio file
+   * Find oldest episode publishedAt and delete the audio file.
+   * Episodes with unfinished playback progress are protected from removal so
+   * listening progress is not lost (#5921). Any user's unfinished progress
+   * protects an episode since libraries can be shared.
    *
    * @param {import('../models/LibraryItem').LibraryItemExpanded} libraryItem
    * @param {string} episodeIdJustDownloaded
-   * @returns {Promise<import('../models/PodcastEpisode')|null>} - Returns the episode to remove
+   * @returns {Promise<import('../models/PodcastEpisode')|null>} - Returns the episode to remove, or null if every candidate is protected
    */
   async getRemoveOldestEpisode(libraryItem, episodeIdJustDownloaded) {
+    /** @type {import('../models/PodcastEpisode')[]} */
+    const podcastEpisodes = libraryItem.media.podcastEpisodes
+
+    const candidateEpisodeIds = podcastEpisodes.filter((ep) => ep.id !== episodeIdJustDownloaded && !!ep.publishedAt).map((ep) => ep.id)
+
+    // Check playback progress up front so protected episodes are never selected for deletion
+    const protectedEpisodeIds = new Set()
+    if (candidateEpisodeIds.length) {
+      const mediaProgressItems = await Database.mediaProgressModel.findAll({
+        where: {
+          mediaItemId: candidateEpisodeIds
+        }
+      })
+      for (const mediaProgressItem of mediaProgressItems) {
+        // Require currentTime > 0 so merely-opened episodes are not permanently protected
+        if (mediaProgressItem.isFinished !== true && mediaProgressItem.currentTime > 0) {
+          protectedEpisodeIds.add(mediaProgressItem.mediaItemId)
+        }
+      }
+    }
+
     let smallestPublishedAt = 0
     /** @type {import('../models/PodcastEpisode')} */
     let oldestEpisode = null
 
-    /** @type {import('../models/PodcastEpisode')[]} */
-    const podcastEpisodes = libraryItem.media.podcastEpisodes
-
     for (const ep of podcastEpisodes) {
       if (ep.id === episodeIdJustDownloaded || !ep.publishedAt) continue
+
+      if (protectedEpisodeIds.has(ep.id)) {
+        Logger.debug(`[PodcastManager] Skipping episode "${ep.title}" with unfinished playback progress`)
+        continue
+      }
 
       if (!smallestPublishedAt || ep.publishedAt < smallestPublishedAt) {
         smallestPublishedAt = ep.publishedAt
