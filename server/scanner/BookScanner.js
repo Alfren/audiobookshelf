@@ -46,6 +46,7 @@ const AbsMetadataFileScanner = require('./AbsMetadataFileScanner')
  * @property {{id:number, start:number, end:number, title:string}[]} chapters
  * @property {boolean} explicit
  * @property {boolean} abridged
+ * @property {boolean} dramatized
  * @property {string} coverPath
  */
 
@@ -501,6 +502,7 @@ class BookScanner {
     const bookMetadata = await this.getBookMetadataFromScanData(scannedAudioFiles, ebookFileScanData, libraryItemData, libraryScan, librarySettings)
     bookMetadata.explicit = !!bookMetadata.explicit // Ensure boolean
     bookMetadata.abridged = !!bookMetadata.abridged // Ensure boolean
+    bookMetadata.dramatized = !!bookMetadata.dramatized // Ensure boolean
 
     let duration = 0
     scannedAudioFiles.forEach((af) => (duration += !isNaN(af.duration) ? Number(af.duration) : 0))
@@ -724,6 +726,7 @@ class BookScanner {
       chapters: [],
       explicit: undefined,
       abridged: undefined,
+      dramatized: undefined,
       coverPath: undefined
     }
 
@@ -915,7 +918,8 @@ class BookScanner {
       asin: libraryItem.media.asin,
       language: libraryItem.media.language,
       explicit: !!libraryItem.media.explicit,
-      abridged: !!libraryItem.media.abridged
+      abridged: !!libraryItem.media.abridged,
+      dramatized: !!libraryItem.media.dramatized
     }
     return fsExtra
       .writeFile(metadataFilePath, JSON.stringify(jsonObject, null, 2))

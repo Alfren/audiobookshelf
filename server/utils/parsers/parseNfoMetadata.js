@@ -70,6 +70,9 @@ function parseNfoMetadata(nfoText) {
         case 'abridged':
           metadata.abridged = value.toLowerCase() === 'no' ? false : true
           break
+        case 'dramatized':
+          metadata.dramatized = value.toLowerCase() === 'yes'
+          break
         case 'publisher':
           metadata.publisher = value
           break

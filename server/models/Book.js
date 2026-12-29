@@ -104,6 +104,8 @@ class Book extends Model {
     this.explicit
     /** @type {boolean} */
     this.abridged
+    /** @type {boolean} */
+    this.dramatized
     /** @type {string} */
     this.coverPath
     /** @type {number} */
@@ -157,6 +159,7 @@ class Book extends Model {
         language: DataTypes.STRING,
         explicit: DataTypes.BOOLEAN,
         abridged: DataTypes.BOOLEAN,
+        dramatized: DataTypes.BOOLEAN,
         coverPath: DataTypes.STRING,
         duration: DataTypes.FLOAT,
 
@@ -358,7 +361,8 @@ class Book extends Model {
       asin: this.asin,
       language: this.language,
       explicit: !!this.explicit,
-      abridged: !!this.abridged
+      abridged: !!this.abridged,
+      dramatized: !!this.dramatized
     }
   }
 
@@ -404,6 +408,10 @@ class Book extends Model {
       }
       if (payload.metadata.abridged !== undefined && this.abridged !== !!payload.metadata.abridged) {
         this.abridged = !!payload.metadata.abridged
+        hasUpdates = true
+      }
+      if (payload.metadata.dramatized !== undefined && this.dramatized !== !!payload.metadata.dramatized) {
+        this.dramatized = !!payload.metadata.dramatized
         hasUpdates = true
       }
       const arrayOfStringsKeys = ['narrators', 'genres']
@@ -586,7 +594,8 @@ class Book extends Model {
       asin: this.asin,
       language: this.language,
       explicit: this.explicit,
-      abridged: this.abridged
+      abridged: this.abridged,
+      dramatized: this.dramatized
     }
   }
 
@@ -608,7 +617,8 @@ class Book extends Model {
       asin: this.asin,
       language: this.language,
       explicit: this.explicit,
-      abridged: this.abridged
+      abridged: this.abridged,
+      dramatized: this.dramatized
     }
   }
 

@@ -19,7 +19,8 @@ const mediaTypeKeys = {
     asin: 'string',
     language: 'string',
     explicit: 'boolean',
-    abridged: 'boolean'
+    abridged: 'boolean',
+    dramatized: 'boolean'
   },
   podcast: {
     tags: 'stringArray',

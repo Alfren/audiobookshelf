@@ -78,6 +78,10 @@ components:
           description: Whether the book has been marked as explicit.
           type: boolean
           example: false
+        dramatized:
+          description: Whether the book is a dramatized (full cast) production.
+          type: boolean
+          example: false
     bookMetadataMinified:
       type: object
       description: The minified metadata for a book in the database.

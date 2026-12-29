@@ -670,7 +670,8 @@ class LibraryItem extends Model {
         asin: mediaExpanded.asin,
         language: mediaExpanded.language,
         explicit: !!mediaExpanded.explicit,
-        abridged: !!mediaExpanded.abridged
+        abridged: !!mediaExpanded.abridged,
+        dramatized: !!mediaExpanded.dramatized
       }
     } else {
       jsonObject = {

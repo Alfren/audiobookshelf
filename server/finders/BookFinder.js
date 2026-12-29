@@ -233,6 +233,7 @@ class BookFinder {
         [/(^| |\.)(m4b|m4a|mp3)( |$)/g, ''], // Remove file-type
         [/ a novel.*$/g, ''], // Remove "a novel"
         [/(^| )(un)?abridged( |$)/g, ' '], // Remove "unabridged/abridged"
+        [/(^| )dramatized( |$)/g, ' '], // Remove "dramatized"
         [/^\d+ | \d+$/g, ''] // Remove preceding/trailing numbers
       ]
 

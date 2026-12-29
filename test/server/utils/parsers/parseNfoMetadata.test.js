@@ -105,6 +105,16 @@ describe('parseNfoMetadata', () => {
     expect(result2.abridged).to.be.false
   })
 
+  it('parses dramatized flag', () => {
+    const nfoText = 'Dramatized: Yes'
+    const result = parseNfoMetadata(nfoText)
+    expect(result.dramatized).to.be.true
+
+    const nfoText2 = 'Dramatized: No'
+    const result2 = parseNfoMetadata(nfoText2)
+    expect(result2.dramatized).to.be.false
+  })
+
   it('parses publisher', () => {
     const nfoText = 'Publisher: Penguin Random House'
     const result = parseNfoMetadata(nfoText)

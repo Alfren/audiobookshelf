@@ -69,3 +69,78 @@ describe('Book author and series updates', () => {
     expect(links).to.have.lengthOf(1)
   })
 })
+
+describe('Book dramatized flag', () => {
+  /** @type {import('../../../server/models/Book')} */
+  let book
+
+  beforeEach(async () => {
+    global.ServerSettings = {}
+    Database.sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false })
+    Database.sequelize.uppercaseFirst = (str) => (str ? `${str[0].toUpperCase()}${str.substr(1)}` : '')
+    await Database.buildModels()
+
+    sinon.stub(Logger, 'info')
+    sinon.stub(Logger, 'debug')
+    sinon.stub(Logger, 'warn')
+    sinon.stub(Logger, 'error')
+
+    book = await Database.bookModel.create({ title: 'Test Book', audioFiles: [], tags: [], narrators: [], genres: [], chapters: [] })
+    book.authors = []
+    book.series = []
+  })
+
+  afterEach(async () => {
+    sinon.restore()
+    await Database.sequelize.sync({ force: true })
+  })
+
+  it('is nullable and unset by default like the abridged flag', async () => {
+    const reloaded = await Database.bookModel.findByPk(book.id)
+    expect(reloaded.dramatized).to.be.null
+    expect(reloaded.abridged).to.be.null
+  })
+
+  it('updateFromRequest sets dramatized and reports an update', async () => {
+    const hasUpdates = await book.updateFromRequest({ metadata: { dramatized: true } })
+
+    expect(hasUpdates).to.be.true
+    expect(book.dramatized).to.be.true
+
+    const reloaded = await Database.bookModel.findByPk(book.id)
+    expect(reloaded.dramatized).to.be.true
+  })
+
+  it('updateFromRequest sets dramatized back to false', async () => {
+    book.dramatized = true
+    await book.save()
+
+    const hasUpdates = await book.updateFromRequest({ metadata: { dramatized: false } })
+
+    expect(hasUpdates).to.be.true
+    expect(book.dramatized).to.be.false
+  })
+
+  it('updateFromRequest leaves dramatized untouched when undefined', async () => {
+    book.dramatized = true
+
+    const hasUpdates = await book.updateFromRequest({ metadata: { title: 'Test Book' } })
+
+    expect(hasUpdates).to.be.false
+    expect(book.dramatized).to.be.true
+  })
+
+  it('getAbsMetadataJson coerces dramatized to a boolean', () => {
+    expect(book.getAbsMetadataJson().dramatized).to.be.false
+
+    book.dramatized = true
+    expect(book.getAbsMetadataJson().dramatized).to.be.true
+  })
+
+  it('old metadata JSON includes dramatized like abridged', () => {
+    book.dramatized = true
+
+    expect(book.oldMetadataToJSON().dramatized).to.be.true
+    expect(book.oldMetadataToJSONMinified().dramatized).to.be.true
+  })
+})
