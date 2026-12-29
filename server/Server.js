@@ -224,7 +224,7 @@ class Server {
 
     /**
      * Docker container ffmpeg/ffprobe binaries are included in the image.
-     * Docker is currently using ffmpeg/ffprobe v6.1 instead of v5.1 so skipping the check
+     * Docker is currently using ffmpeg/ffprobe v8.x (Alpine) so skipping the check
      * TODO: Support binary check for all sources
      */
     if (global.Source !== 'docker') {

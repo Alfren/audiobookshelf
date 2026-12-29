@@ -1,6 +1,8 @@
 const child_process = require('child_process')
 const { promisify } = require('util')
 const exec = promisify(child_process.exec)
+const execFile = promisify(child_process.execFile)
+const crypto = require('crypto')
 const os = require('os')
 const axios = require('axios')
 const path = require('path')
@@ -52,8 +54,8 @@ class ZippedAssetDownloader {
   }
 
   async downloadAsset(assetUrl, destDir) {
-    const zipPath = path.join(destDir, 'temp.zip')
-    const writer = fs.createWriteStream(zipPath)
+    const archivePath = path.join(destDir, assetUrl.endsWith('.tar.xz') ? 'temp.tar.xz' : 'temp.zip')
+    const writer = fs.createWriteStream(archivePath)
 
     const assetResponse = await axios({ url: assetUrl, responseType: 'stream' })
 
@@ -61,7 +63,7 @@ class ZippedAssetDownloader {
 
     await new Promise((resolve, reject) => {
       writer.on('finish', () => {
-        Logger.debug(`[ZippedAssetDownloader] Downloaded asset ${assetUrl} to ${zipPath}`)
+        Logger.debug(`[ZippedAssetDownloader] Downloaded asset ${assetUrl} to ${archivePath}`)
         resolve()
       })
       writer.on('error', (err) => {
@@ -70,7 +72,7 @@ class ZippedAssetDownloader {
       })
     })
 
-    return zipPath
+    return archivePath
   }
 
   async extractFiles(zipPath, filesToExtract, destDir) {
@@ -100,17 +102,29 @@ class ZippedAssetDownloader {
   }
 
   async downloadAndExtractFiles(releaseTag, assetName, filesToExtract, destDir) {
-    let zipPath
+    let archivePath
     try {
       await fs.ensureDir(destDir)
       const assetUrl = await this.getAssetUrl(releaseTag, assetName)
-      zipPath = await this.downloadAsset(assetUrl, destDir)
-      await this.extractFiles(zipPath, filesToExtract, destDir)
+      archivePath = await this.downloadAsset(assetUrl, destDir)
+      await this.verifyAssetChecksum(archivePath, assetUrl)
+      await this.extractFiles(archivePath, filesToExtract, destDir)
     } catch (error) {
       Logger.error(`[ZippedAssetDownloader] Error downloading or extracting files: ${error.message}`)
     } finally {
-      if (zipPath) await fs.remove(zipPath)
+      if (archivePath) await fs.remove(archivePath)
     }
+  }
+
+  /**
+   * Verify the integrity of a downloaded asset. No-op by default.
+   * Subclasses can override this to check published checksums.
+   *
+   * @param {string} archivePath
+   * @param {string} assetUrl
+   */
+  async verifyAssetChecksum(archivePath, assetUrl) {
+    // no-op
   }
 
   async downloadBinary(binaryName, releaseTag, destDir) {
@@ -122,53 +136,148 @@ class ZippedAssetDownloader {
   }
 }
 
-class FFBinariesDownloader extends ZippedAssetDownloader {
+/**
+ * Downloader for the static ffmpeg/ffprobe builds published by BtbN/FFmpeg-Builds
+ * (https://github.com/BtbN/FFmpeg-Builds). Linux assets are .tar.xz archives and
+ * Windows assets are .zip archives, both containing a top-level directory with the
+ * binaries in bin/. No macOS builds are published, so macOS users must provide
+ * their own binaries via FFMPEG_PATH/FFPROBE_PATH (or an ffmpeg on their PATH).
+ */
+class BtbNFFmpegDownloader extends ZippedAssetDownloader {
   constructor() {
     super()
-    this.platformSuffix = this.getPlatformSuffix()
+    this.releaseTag = 'latest'
   }
 
-  getPlatformSuffix() {
-    var type = os.type().toLowerCase()
-    var arch = os.arch().toLowerCase()
+  /**
+   * Map the current platform/arch to a BtbN/FFmpeg-Builds platform key
+   *
+   * @returns {string|null} Platform key or null if unsupported
+   */
+  getPlatformKey() {
+    const platform = process.platform
+    const arch = process.arch
 
-    if (type === 'darwin') {
-      return 'osx-64'
-    }
-
-    if (type === 'windows_nt') {
-      return arch === 'x64' ? 'windows-64' : 'windows-32'
-    }
-
-    if (type === 'linux') {
-      if (arch === 'arm') return 'linux-armel'
-      if (arch === 'arm64') return 'linux-arm64'
-      return arch === 'x64' ? 'linux-64' : 'linux-32'
+    if (platform === 'linux') {
+      if (arch === 'x64') return 'linux64'
+      if (arch === 'arm64') return 'linuxarm64'
+    } else if (platform === 'win32') {
+      if (arch === 'x64') return 'win64'
+      if (arch === 'arm64') return 'winarm64'
     }
 
     return null
   }
 
-  getReleaseUrl(releaseTag) {
-    return `https://ffbinaries.com/api/v1/version/${releaseTag}`
-  }
-
-  extractAssetUrl(assets, assetName) {
-    const assetUrl = assets?.bin?.[this.platformSuffix]?.[assetName]
-
-    if (!assetUrl) {
-      throw new Error(`[FFBinariesDownloader] Asset ${assetName} not found for platform ${this.platformSuffix}`)
+  getAssetName(binaryName, version) {
+    const platformKey = this.getPlatformKey()
+    if (!platformKey) {
+      throw new Error(`[BtbNFFmpegDownloader] No prebuilt ffmpeg ${version} binaries for ${process.platform}-${process.arch}. Please install ffmpeg ${version} or later manually or set the FFMPEG_PATH and FFPROBE_PATH environment variables.`)
     }
 
-    return assetUrl
+    const extension = process.platform === 'win32' ? 'zip' : 'tar.xz'
+    return `ffmpeg-n${version}-latest-${platformKey}-gpl-${version}.${extension}`
   }
 
-  getAssetName(binaryName, releaseTag) {
-    return binaryName
+  async getAssetUrl(releaseTag, assetName) {
+    return `https://github.com/BtbN/FFmpeg-Builds/releases/download/${this.releaseTag}/${assetName}`
   }
 
   getAssetFileName(binaryName) {
     return process.platform === 'win32' ? `${binaryName}.exe` : binaryName
+  }
+
+  async downloadBinary(binaryName, version, destDir) {
+    const assetName = this.getAssetName(binaryName, version)
+    const archiveDir = assetName.replace(/\.(tar\.xz|zip)$/, '')
+    const fileName = this.getAssetFileName(binaryName)
+    const filesToExtract = [
+      {
+        pathInsideZip: `${archiveDir}/bin/${fileName}`,
+        outputFileName: fileName,
+      },
+    ]
+
+    await this.downloadAndExtractFiles(version, assetName, filesToExtract, destDir)
+  }
+
+  async extractFiles(archivePath, filesToExtract, destDir) {
+    if (archivePath.endsWith('.tar.xz')) {
+      return this.extractTarXzFiles(archivePath, filesToExtract, destDir)
+    }
+    return super.extractFiles(archivePath, filesToExtract, destDir)
+  }
+
+  /**
+   * Extract files from a .tar.xz archive using the system tar binary.
+   * BtbN archives are compressed with a 256MB LZMA dictionary, which pure
+   * JavaScript xz decoders cannot handle, so shelling out to tar is required.
+   *
+   * @param {string} archivePath
+   * @param {{ pathInsideZip: string, outputFileName: string }[]} filesToExtract
+   * @param {string} destDir
+   */
+  async extractTarXzFiles(archivePath, filesToExtract, destDir) {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'abs-ffmpeg-'))
+    try {
+      for (const file of filesToExtract) {
+        await execFile('tar', ['-xJf', archivePath, '-C', tempDir, file.pathInsideZip])
+        const extractedPath = path.join(tempDir, file.pathInsideZip)
+        const outputPath = path.join(destDir, file.outputFileName)
+        await fs.move(extractedPath, outputPath, { clobber: true })
+        Logger.debug(`[BtbNFFmpegDownloader] Extracted file ${file.pathInsideZip} to ${outputPath}`)
+
+        // Set executable permission for Linux
+        if (process.platform !== 'win32') {
+          await fs.chmod(outputPath, 0o755)
+        }
+      }
+    } finally {
+      await fs.remove(tempDir)
+    }
+  }
+
+  /**
+   * Verify a downloaded asset against the checksums.sha256 file published
+   * alongside the release assets.
+   *
+   * @param {string} archivePath
+   * @param {string} assetUrl
+   */
+  async verifyAssetChecksum(archivePath, assetUrl) {
+    const assetName = assetUrl.split('/').pop()
+    const checksumsUrl = `https://github.com/BtbN/FFmpeg-Builds/releases/download/${this.releaseTag}/checksums.sha256`
+
+    const checksumsResponse = await axios.get(checksumsUrl, { headers: { 'User-Agent': 'axios' } })
+    const checksumLines = String(checksumsResponse.data).split('\n')
+    const checksumLine = checksumLines.find((line) => {
+      const parts = line.trim().split(/\s+/)
+      return parts.length >= 2 && parts[parts.length - 1] === assetName
+    })
+    if (!checksumLine) {
+      throw new Error(`[BtbNFFmpegDownloader] No checksum entry found for ${assetName} in ${checksumsUrl}`)
+    }
+    const expectedChecksum = checksumLine.trim().split(/\s+/)[0]
+
+    const actualChecksum = await this.sha256File(archivePath)
+    if (actualChecksum !== expectedChecksum) {
+      throw new Error(`[BtbNFFmpegDownloader] Checksum mismatch for ${assetName}: expected ${expectedChecksum}, got ${actualChecksum}`)
+    }
+    Logger.debug(`[BtbNFFmpegDownloader] Checksum verified for ${assetName}`)
+  }
+
+  /**
+   * @param {string} filePath
+   * @returns {Promise<string>} Hex-encoded SHA-256 digest of the file
+   */
+  sha256File(filePath) {
+    return new Promise((resolve, reject) => {
+      const hash = crypto.createHash('sha256')
+      const stream = fs.createReadStream(filePath)
+      stream.on('error', reject)
+      stream.on('data', (chunk) => hash.update(chunk))
+      stream.on('end', () => resolve(hash.digest('hex')))
+    })
   }
 }
 
@@ -281,7 +390,8 @@ class Binary {
   async isExecutableVersionValid(executablePath) {
     try {
       const { stdout } = await this.exec('"' + executablePath + '"' + ' -version')
-      const version = stdout.match(/version\s([\d\.]+)/)?.[1]
+      // BtbN release-branch builds report a version like "n8.1.4-54-g...", hence the optional "n" prefix
+      const version = stdout.match(/version\s+n?([\d\.]+)/)?.[1]
       if (!version) return false
       return this.validVersions.some((validVersion) => version.startsWith(validVersion))
     } catch (err) {
@@ -317,13 +427,13 @@ class Binary {
   }
 }
 
-const ffbinaries = new FFBinariesDownloader()
+const btbnFFmpeg = new BtbNFFmpegDownloader()
 const nunicode = new NunicodeDownloader()
 
 class BinaryManager {
   defaultRequiredBinaries = [
-    new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['5.1'], ffbinaries), // ffmpeg executable
-    new Binary('ffprobe', 'executable', 'FFPROBE_PATH', ['5.1'], ffbinaries), // ffprobe executable
+    new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg), // ffmpeg executable
+    new Binary('ffprobe', 'executable', 'FFPROBE_PATH', ['8.1'], btbnFFmpeg), // ffprobe executable
     new Binary('libnusqlite3', 'library', 'NUSQLITE3_PATH', ['1.2'], nunicode, false) // nunicode sqlite3 extension
   ]
 
@@ -433,5 +543,5 @@ class BinaryManager {
 
 module.exports = BinaryManager
 module.exports.Binary = Binary // for testing
-module.exports.ffbinaries = ffbinaries // for testing
+module.exports.btbnFFmpeg = btbnFFmpeg // for testing
 module.exports.nunicode = nunicode // for testing

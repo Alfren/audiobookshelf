@@ -1,11 +1,14 @@
 const chai = require('chai')
 const sinon = require('sinon')
+const axios = require('axios')
+const crypto = require('crypto')
+const os = require('os')
 const fs = require('../../../server/libs/fsExtra')
 const fileUtils = require('../../../server/utils/fileUtils')
 const which = require('../../../server/libs/which')
 const path = require('path')
 const BinaryManager = require('../../../server/managers/BinaryManager')
-const { Binary, ffbinaries } = require('../../../server/managers/BinaryManager')
+const { Binary, btbnFFmpeg } = require('../../../server/managers/BinaryManager')
 
 const expect = chai.expect
 
@@ -49,8 +52,8 @@ describe('BinaryManager', () => {
     })
 
     it('should install missing binaries', async () => {
-      const ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['5.1'], ffbinaries)
-      const ffprobeBinary = new Binary('ffprobe', 'executable', 'FFPROBE_PATH', ['5.1'], ffbinaries)
+      const ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
+      const ffprobeBinary = new Binary('ffprobe', 'executable', 'FFPROBE_PATH', ['8.1'], btbnFFmpeg)
       const requiredBinaries = [ffmpegBinary, ffprobeBinary]
       const missingBinaries = [ffprobeBinary]
       const missingBinariesAfterInstall = []
@@ -68,8 +71,8 @@ describe('BinaryManager', () => {
     })
 
     it('exit if binaries are not found after installation', async () => {
-      const ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['5.1'], ffbinaries)
-      const ffprobeBinary = new Binary('ffprobe', 'executable', 'FFPROBE_PATH', ['5.1'], ffbinaries)
+      const ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
+      const ffprobeBinary = new Binary('ffprobe', 'executable', 'FFPROBE_PATH', ['8.1'], btbnFFmpeg)
       const requiredBinaries = [ffmpegBinary, ffprobeBinary]
       const missingBinaries = [ffprobeBinary]
       const missingBinariesAfterInstall = [ffprobeBinary]
@@ -87,8 +90,8 @@ describe('BinaryManager', () => {
     })
 
     it('should not exit if binaries are not found but not required', async () => {
-      const ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['5.1'], ffbinaries)
-      const ffprobeBinary = new Binary('ffprobe', 'executable', 'FFPROBE_PATH', ['5.1'], ffbinaries, false)
+      const ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
+      const ffprobeBinary = new Binary('ffprobe', 'executable', 'FFPROBE_PATH', ['8.1'], btbnFFmpeg, false)
       const requiredBinaries = [ffmpegBinary]
       const missingBinaries = [ffprobeBinary]
       const missingBinariesAfterInstall = [ffprobeBinary]
@@ -111,7 +114,7 @@ describe('BinaryManager', () => {
     let ffmpegBinary
 
     beforeEach(() => {
-      ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       const requiredBinaries = [ffmpegBinary]
       binaryManager = new BinaryManager(requiredBinaries)
       findBinaryStub = sinon.stub(ffmpegBinary, 'find')
@@ -153,7 +156,7 @@ describe('BinaryManager', () => {
     let ffmpegBinary
 
     beforeEach(() => {
-      ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      ffmpegBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       const requiredBinaries = [ffmpegBinary]
       binaryManager = new BinaryManager(requiredBinaries)
       isWritableStub = sinon.stub(fileUtils, 'isWritable')
@@ -220,7 +223,7 @@ describe('Binary', () => {
     const whichPath = '/usr/bin/ffmpeg'
 
     beforeEach(() => {
-      binary = new Binary(name, 'executable', envVariable, ['5.1'], ffbinaries)
+      binary = new Binary(name, 'executable', envVariable, ['8.1'], btbnFFmpeg)
       isGoodStub = sinon.stub(binary, 'isGood')
       whichSyncStub = sinon.stub(which, 'sync')
       binary.mainInstallDir = '/path/to/main/install'
@@ -323,7 +326,7 @@ describe('Binary', () => {
     const goodVersions = ['5.1', '6']
 
     beforeEach(() => {
-      binary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', goodVersions, ffbinaries)
+      binary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', goodVersions, btbnFFmpeg)
       fsPathExistsStub = sinon.stub(fs, 'pathExists')
       fsReadFileStub = sinon.stub(fs, 'readFile')
       execStub = sinon.stub(binary, 'exec')
@@ -412,8 +415,8 @@ describe('Binary', () => {
     })
 
     it('should check library version file', async () => {
-      const binary = new Binary('libavcodec', 'library', 'FFMPEG_PATH', ['5.1'], ffbinaries)
-      fsReadFileStub.resolves('5.1.2 ')
+      const binary = new Binary('libavcodec', 'library', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
+      fsReadFileStub.resolves('8.1.2 ')
       fsPathExistsStub.onFirstCall().resolves(true)
       fsPathExistsStub.onSecondCall().resolves(true)
 
@@ -428,8 +431,8 @@ describe('Binary', () => {
     })
 
     it('should return false if library version file does not exist', async () => {
-      const binary = new Binary('libavcodec', 'library', 'FFMPEG_PATH', ['5.1'], ffbinaries)
-      fsReadFileStub.resolves('5.1.2 ')
+      const binary = new Binary('libavcodec', 'library', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
+      fsReadFileStub.resolves('8.1.2 ')
       fsPathExistsStub.onFirstCall().resolves(true)
       fsPathExistsStub.onSecondCall().resolves(false)
 
@@ -443,7 +446,7 @@ describe('Binary', () => {
     })
 
     it('should return false if library version does not match a valid version', async () => {
-      const binary = new Binary('libavcodec', 'library', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      const binary = new Binary('libavcodec', 'library', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       fsReadFileStub.resolves('5.2.1 ')
       fsPathExistsStub.onFirstCall().resolves(true)
       fsPathExistsStub.onSecondCall().resolves(true)
@@ -456,6 +459,18 @@ describe('Binary', () => {
       expect(fsPathExistsStub.secondCall.args[0]).to.be.equal(binaryPath + '.ver')
       expect(fsReadFileStub.calledOnce).to.be.true
       expect(fsReadFileStub.calledWith(binaryPath + '.ver'), 'utf8').to.be.true
+    })
+
+    it('should return true for a BtbN version string with an n prefix', async () => {
+      const btbnBinary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
+      const btbnExecStub = sinon.stub(btbnBinary, 'exec')
+      fsPathExistsStub.resolves(true)
+      btbnExecStub.resolves({ stdout: 'ffmpeg version n8.1.4-54-gc9f829d653-20261228 Copyright (c) 2000-2026 the FFmpeg developers' })
+
+      const result = await btbnBinary.isGood(binaryPath)
+
+      expect(result).to.be.true
+      btbnExecStub.restore()
     })
   })
 
@@ -477,7 +492,7 @@ describe('Binary', () => {
     })
 
     it('should return the executable file name with .exe extension on Windows', () => {
-      const binary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      const binary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       mockPlatform('win32')
 
       const result = binary.getFileName()
@@ -486,7 +501,7 @@ describe('Binary', () => {
     })
 
     it('should return the executable file name without extension on linux', () => {
-      const binary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      const binary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       mockPlatform('linux')
 
       const result = binary.getFileName()
@@ -495,7 +510,7 @@ describe('Binary', () => {
     })
 
     it('should return the library file name with .dll extension on Windows', () => {
-      const binary = new Binary('ffmpeg', 'library', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      const binary = new Binary('ffmpeg', 'library', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       mockPlatform('win32')
 
       const result = binary.getFileName()
@@ -504,7 +519,7 @@ describe('Binary', () => {
     })
 
     it('should return the library file name with .so extension on linux', () => {
-      const binary = new Binary('ffmpeg', 'library', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      const binary = new Binary('ffmpeg', 'library', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       mockPlatform('linux')
 
       const result = binary.getFileName()
@@ -513,7 +528,7 @@ describe('Binary', () => {
     })
 
     it('should return the file name without extension for other types', () => {
-      const binary = new Binary('ffmpeg', 'other', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      const binary = new Binary('ffmpeg', 'other', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       mockPlatform('win32')
 
       const result = binary.getFileName()
@@ -528,7 +543,7 @@ describe('Binary', () => {
     let fsWriteFileStub
 
     beforeEach(() => {
-      binary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      binary = new Binary('ffmpeg', 'executable', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       downloadBinaryStub = sinon.stub(binary.source, 'downloadBinary')
       fsWriteFileStub = sinon.stub(fs, 'writeFile')
     })
@@ -544,20 +559,160 @@ describe('Binary', () => {
       await binary.download(destination)
 
       expect(downloadBinaryStub.calledOnce).to.be.true
-      expect(downloadBinaryStub.calledWith('ffmpeg', '5.1', destination)).to.be.true
+      expect(downloadBinaryStub.calledWith('ffmpeg', '8.1', destination)).to.be.true
     })
 
     it('should write a version file for libraries', async () => {
-      const binary = new Binary('libavcodec', 'library', 'FFMPEG_PATH', ['5.1'], ffbinaries)
+      const binary = new Binary('libavcodec', 'library', 'FFMPEG_PATH', ['8.1'], btbnFFmpeg)
       const destination = '/path/to/destination'
       const versionFilePath = path.join(destination, binary.fileName) + '.ver'
 
       await binary.download(destination)
 
       expect(downloadBinaryStub.calledOnce).to.be.true
-      expect(downloadBinaryStub.calledWith('libavcodec', '5.1', destination)).to.be.true
+      expect(downloadBinaryStub.calledWith('libavcodec', '8.1', destination)).to.be.true
       expect(fsWriteFileStub.calledOnce).to.be.true
-      expect(fsWriteFileStub.calledWith(versionFilePath, '5.1')).to.be.true
+      expect(fsWriteFileStub.calledWith(versionFilePath, '8.1')).to.be.true
+    })
+  })
+})
+
+describe('BtbNFFmpegDownloader', () => {
+  let originalPlatformDescriptor
+  let originalArchDescriptor
+
+  const mockPlatform = (platform, arch) => {
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+    Object.defineProperty(process, 'arch', { value: arch, configurable: true })
+  }
+
+  beforeEach(() => {
+    originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    originalArchDescriptor = Object.getOwnPropertyDescriptor(process, 'arch')
+  })
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', originalPlatformDescriptor)
+    Object.defineProperty(process, 'arch', originalArchDescriptor)
+  })
+
+  describe('getAssetName', () => {
+    it('should return the linux64 tar.xz asset name', () => {
+      mockPlatform('linux', 'x64')
+      expect(btbnFFmpeg.getAssetName('ffmpeg', '8.1')).to.equal('ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz')
+    })
+
+    it('should return the linuxarm64 tar.xz asset name', () => {
+      mockPlatform('linux', 'arm64')
+      expect(btbnFFmpeg.getAssetName('ffprobe', '8.1')).to.equal('ffmpeg-n8.1-latest-linuxarm64-gpl-8.1.tar.xz')
+    })
+
+    it('should return the win64 zip asset name', () => {
+      mockPlatform('win32', 'x64')
+      expect(btbnFFmpeg.getAssetName('ffmpeg', '8.1')).to.equal('ffmpeg-n8.1-latest-win64-gpl-8.1.zip')
+    })
+
+    it('should return the winarm64 zip asset name', () => {
+      mockPlatform('win32', 'arm64')
+      expect(btbnFFmpeg.getAssetName('ffmpeg', '8.1')).to.equal('ffmpeg-n8.1-latest-winarm64-gpl-8.1.zip')
+    })
+
+    it('should throw on macOS because no prebuilt binaries are published', () => {
+      mockPlatform('darwin', 'x64')
+      expect(() => btbnFFmpeg.getAssetName('ffmpeg', '8.1')).to.throw(/No prebuilt ffmpeg 8\.1 binaries for darwin-x64/)
+    })
+
+    it('should throw on unsupported 32-bit linux arch', () => {
+      mockPlatform('linux', 'arm')
+      expect(() => btbnFFmpeg.getAssetName('ffmpeg', '8.1')).to.throw(/No prebuilt ffmpeg 8\.1 binaries/)
+    })
+  })
+
+  describe('getAssetUrl', () => {
+    it('should return the BtbN release download url', async () => {
+      const url = await btbnFFmpeg.getAssetUrl('8.1', 'ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz')
+      expect(url).to.equal('https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz')
+    })
+  })
+
+  describe('downloadBinary', () => {
+    it('should extract the binary from the bin directory of the archive', async () => {
+      mockPlatform('linux', 'x64')
+      const downloadAndExtractStub = sinon.stub(btbnFFmpeg, 'downloadAndExtractFiles')
+      try {
+        await btbnFFmpeg.downloadBinary('ffmpeg', '8.1', '/path/to/dest')
+
+        expect(downloadAndExtractStub.calledOnce).to.be.true
+        const [version, assetName, filesToExtract, destDir] = downloadAndExtractStub.firstCall.args
+        expect(version).to.equal('8.1')
+        expect(assetName).to.equal('ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz')
+        expect(filesToExtract).to.deep.equal([
+          {
+            pathInsideZip: 'ffmpeg-n8.1-latest-linux64-gpl-8.1/bin/ffmpeg',
+            outputFileName: 'ffmpeg',
+          },
+        ])
+        expect(destDir).to.equal('/path/to/dest')
+      } finally {
+        downloadAndExtractStub.restore()
+      }
+    })
+  })
+
+  describe('verifyAssetChecksum', () => {
+    const assetName = 'ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz'
+    const assetUrl = `https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/${assetName}`
+    let axiosGetStub
+    let tempFilePath
+    let tempFileContent
+
+    beforeEach(() => {
+      axiosGetStub = sinon.stub(axios, 'get')
+      tempFileContent = Buffer.from('test archive content')
+      tempFilePath = path.join(os.tmpdir(), `abs-btbn-test-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    })
+
+    afterEach(async () => {
+      axiosGetStub.restore()
+      await fs.remove(tempFilePath)
+    })
+
+    it('should resolve when the checksum matches', async () => {
+      await fs.writeFile(tempFilePath, tempFileContent)
+      const expectedChecksum = crypto.createHash('sha256').update(tempFileContent).digest('hex')
+      axiosGetStub.resolves({ data: `${expectedChecksum}  ${assetName}\n` })
+
+      await btbnFFmpeg.verifyAssetChecksum(tempFilePath, assetUrl)
+    })
+
+    it('should throw when the checksum does not match', async () => {
+      await fs.writeFile(tempFilePath, tempFileContent)
+      axiosGetStub.resolves({ data: `${'0'.repeat(64)}  ${assetName}\n` })
+
+      let thrown = null
+      try {
+        await btbnFFmpeg.verifyAssetChecksum(tempFilePath, assetUrl)
+      } catch (error) {
+        thrown = error
+      }
+
+      expect(thrown).to.be.an('error')
+      expect(thrown.message).to.contain('Checksum mismatch')
+    })
+
+    it('should throw when no checksum entry exists for the asset', async () => {
+      await fs.writeFile(tempFilePath, tempFileContent)
+      axiosGetStub.resolves({ data: `${'0'.repeat(64)}  some-other-asset.tar.xz\n` })
+
+      let thrown = null
+      try {
+        await btbnFFmpeg.verifyAssetChecksum(tempFilePath, assetUrl)
+      } catch (error) {
+        thrown = error
+      }
+
+      expect(thrown).to.be.an('error')
+      expect(thrown.message).to.contain('No checksum entry found')
     })
   })
 })
