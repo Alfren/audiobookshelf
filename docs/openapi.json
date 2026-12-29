@@ -263,17 +263,29 @@
       "post": {
         "operationId": "addAuthorImageById",
         "summary": "Add an author image to the server",
-        "description": "Add an author image to the server. The image will be downloaded from the provided URL and stored on the server.",
+        "description": "Add an author image to the server. The image will be downloaded from the provided URL or stored from the uploaded file. If both are provided, the URL takes precedence.",
         "tags": [
           "Authors"
         ],
         "requestBody": {
           "required": true,
-          "description": "The author image to add by URL.",
+          "description": "The author image to add by URL in a JSON body or as an uploaded image file in a multipart form.",
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/imageUrl"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "description": "The image file to upload. Supported image types are png, jpg, jpeg, and webp.",
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
               }
             }
           }
