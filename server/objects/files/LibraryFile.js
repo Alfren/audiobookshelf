@@ -43,6 +43,7 @@ class LibraryFile {
     if (globals.SupportedImageTypes.includes(this.metadata.format)) return 'image'
     if (globals.SupportedAudioTypes.includes(this.metadata.format)) return 'audio'
     if (globals.SupportedEbookTypes.includes(this.metadata.format)) return 'ebook'
+    if (globals.SupportedSubtitleTypes.includes(this.metadata.format)) return 'subtitle'
     if (globals.TextFileTypes.includes(this.metadata.format)) return 'text'
     if (globals.MetadataFileTypes.includes(this.metadata.format)) return 'metadata'
     return 'unknown'
@@ -54,6 +55,10 @@ class LibraryFile {
 
   get isEBookFile() {
     return this.fileType === 'ebook'
+  }
+
+  get isSubtitleFile() {
+    return this.fileType === 'subtitle'
   }
 
   get isOPFFile() {

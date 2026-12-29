@@ -27,7 +27,7 @@ function isMediaFile(mediaType, ext, audiobooksOnly = false) {
 function isScannableNonMediaFile(ext) {
   if (!ext) return false
   const extclean = ext.slice(1).toLowerCase()
-  return globals.TextFileTypes.includes(extclean) || globals.MetadataFileTypes.includes(extclean) || globals.SupportedImageTypes.includes(extclean)
+  return globals.TextFileTypes.includes(extclean) || globals.MetadataFileTypes.includes(extclean) || globals.SupportedImageTypes.includes(extclean) || globals.SupportedSubtitleTypes.includes(extclean)
 }
 
 function checkFilepathIsAudioFile(filepath) {

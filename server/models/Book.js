@@ -16,6 +16,16 @@ const SocketAuthority = require('../SocketAuthority')
  */
 
 /**
+ * Subtitle sidecar file (srt/vtt) attached to a book. Based on the LibraryFile object shape.
+ *
+ * @typedef SubtitleFileObject
+ * @property {string} ino
+ * @property {number} addedAt
+ * @property {number} updatedAt
+ * @property {{filename:string, ext:string, path:string, relPath:string, size:number, mtimeMs:number, ctimeMs:number, birthtimeMs:number}} metadata
+ */
+
+/**
  * @typedef ChapterObject
  * @property {number} id
  * @property {number} start
@@ -114,6 +124,8 @@ class Book extends Model {
     this.audioFiles
     /** @type {EBookFileObject} */
     this.ebookFile
+    /** @type {SubtitleFileObject[]} */
+    this.subtitleFiles
     /** @type {ChapterObject[]} */
     this.chapters
     /** @type {string[]} */
@@ -163,6 +175,7 @@ class Book extends Model {
         narrators: DataTypes.JSON,
         audioFiles: DataTypes.JSON,
         ebookFile: DataTypes.JSON,
+        subtitleFiles: DataTypes.JSON,
         chapters: DataTypes.JSON,
         tags: DataTypes.JSON,
         genres: DataTypes.JSON
@@ -323,7 +336,7 @@ class Book extends Model {
   }
 
   /**
-   * Total file size of all audio files and ebook file
+   * Total file size of all audio files, ebook file and subtitle sidecar files
    *
    * @returns {number}
    */
@@ -333,6 +346,7 @@ class Book extends Model {
     if (this.ebookFile) {
       total += this.ebookFile.metadata.size
     }
+    this.subtitleFiles?.forEach((sf) => (total += sf.metadata.size))
     return total
   }
 
@@ -649,7 +663,8 @@ class Book extends Model {
       tags: [...(this.tags || [])],
       audioFiles: structuredClone(this.audioFiles),
       chapters: structuredClone(this.chapters),
-      ebookFile: structuredClone(this.ebookFile)
+      ebookFile: structuredClone(this.ebookFile),
+      subtitleFiles: structuredClone(this.subtitleFiles || [])
     }
   }
 
@@ -704,6 +719,7 @@ class Book extends Model {
       audioFiles: structuredClone(this.audioFiles),
       chapters: structuredClone(this.chapters),
       ebookFile: structuredClone(this.ebookFile),
+      subtitleFiles: structuredClone(this.subtitleFiles || []),
       tracks: this.getTracklist(libraryItemId)
     }
   }

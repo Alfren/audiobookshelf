@@ -1046,6 +1046,9 @@ class LibraryItemController {
       } else if (req.libraryItem.media.ebookFile?.ino === req.params.fileid) {
         req.libraryItem.media.ebookFile = null
         req.libraryItem.media.changed('ebookFile', true)
+      } else if (req.libraryItem.media.subtitleFiles?.some((sf) => sf.ino === req.params.fileid)) {
+        req.libraryItem.media.subtitleFiles = req.libraryItem.media.subtitleFiles.filter((sf) => sf.ino !== req.params.fileid)
+        req.libraryItem.media.changed('subtitleFiles', true)
       }
       if (!req.libraryItem.media.hasMediaFiles) {
         req.libraryItem.isMissing = true
@@ -1167,6 +1170,68 @@ class LibraryItemController {
       Logger.info(`[LibraryItemController] Downloaded ebook file "${ebookFilePath}"`)
     } catch (error) {
       Logger.error(`[LibraryItemController] Failed to download ebook file "${ebookFilePath}"`, error)
+      LibraryItemController.handleDownloadError(error, res)
+    }
+  }
+
+  /**
+   * GET api/items/:id/subtitle/:fileid?
+   * fileid is the inode value stored in LibraryFile.ino
+   * when no fileid is passed in the first subtitle file set on the book will be returned
+   *
+   * @param {LibraryItemControllerRequest} req
+   * @param {Response} res
+   */
+  async getSubtitleFile(req, res) {
+    if (!req.libraryItem.isBook) {
+      Logger.error(`[LibraryItemController] Invalid media type for subtitle file request`)
+      return res.sendStatus(400)
+    }
+
+    let subtitleFile = null
+    if (req.params.fileid) {
+      subtitleFile = req.libraryItem.getLibraryFileWithIno(req.params.fileid)
+      if (!subtitleFile?.isSubtitleFile) {
+        Logger.error(`[LibraryItemController] Invalid subtitle file id "${req.params.fileid}"`)
+        return res.status(400).send('Invalid subtitle file id')
+      }
+    } else {
+      // Prefer the first subtitle file set on the book, fallback to the first subtitle library file
+      const primarySubtitleFileIno = req.libraryItem.media.subtitleFiles?.[0]?.ino
+      if (primarySubtitleFileIno) {
+        subtitleFile = req.libraryItem.getLibraryFileWithIno(primarySubtitleFileIno)
+      }
+      if (!subtitleFile) {
+        subtitleFile = req.libraryItem.getLibraryFiles().find((lf) => lf.isSubtitleFile)
+      }
+    }
+
+    if (!subtitleFile) {
+      Logger.error(`[LibraryItemController] No subtitle file for library item "${req.libraryItem.media.title}"`)
+      return res.sendStatus(404)
+    }
+    const subtitleFilePath = subtitleFile.metadata.path
+
+    Logger.info(`[LibraryItemController] User "${req.user.username}" requested subtitle for item "${req.libraryItem.media.title}" at "${subtitleFilePath}"`)
+
+    if (global.XAccel) {
+      const encodedURI = encodeUriPath(global.XAccel + subtitleFilePath)
+      Logger.debug(`Use X-Accel to serve static file ${encodedURI}`)
+      return res.status(204).header({ 'X-Accel-Redirect': encodedURI }).send()
+    }
+
+    // Subtitle sidecar files are served raw - clients parse srt/vtt themselves
+    if (subtitleFile.metadata.ext?.slice(1).toLowerCase() === 'vtt') {
+      res.setHeader('Content-Type', 'text/vtt')
+    } else {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+    }
+
+    try {
+      await new Promise((resolve, reject) => res.sendFile(subtitleFilePath, (error) => (error ? reject(error) : resolve())))
+      Logger.info(`[LibraryItemController] Downloaded subtitle file "${subtitleFilePath}"`)
+    } catch (error) {
+      Logger.error(`[LibraryItemController] Failed to download subtitle file "${subtitleFilePath}"`, error)
       LibraryItemController.handleDownloadError(error, res)
     }
   }

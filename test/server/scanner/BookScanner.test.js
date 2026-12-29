@@ -6,6 +6,35 @@ const Database = require('../../../server/Database')
 const Logger = require('../../../server/Logger')
 const BookScanner = require('../../../server/scanner/BookScanner')
 const LibraryScan = require('../../../server/scanner/LibraryScan')
+const LibraryFile = require('../../../server/objects/files/LibraryFile')
+const FileMetadata = require('../../../server/objects/metadata/FileMetadata')
+
+/**
+ * Build a LibraryFile instance for scanner tests without touching the filesystem
+ *
+ * @param {string} ino
+ * @param {string} filename
+ * @param {string} ext
+ * @param {number} [size]
+ * @returns {LibraryFile}
+ */
+function buildLibraryFile(ino, filename, ext, size = 100) {
+  const libraryFile = new LibraryFile()
+  libraryFile.ino = ino
+  libraryFile.metadata = new FileMetadata({
+    filename,
+    ext,
+    path: `/test/${filename}`,
+    relPath: filename,
+    size,
+    mtimeMs: 1,
+    ctimeMs: 1,
+    birthtimeMs: 1
+  })
+  libraryFile.addedAt = 1
+  libraryFile.updatedAt = 1
+  return libraryFile
+}
 
 describe('BookScanner.rescanExistingBookLibraryItem', () => {
   /** @type {import('../../../server/models/Library')} */
@@ -69,6 +98,10 @@ describe('BookScanner.rescanExistingBookLibraryItem', () => {
       imageLibraryFilesModified: [],
       ebookLibraryFiles: [],
       ebookLibraryFilesModified: [],
+      subtitleLibraryFiles: [],
+      subtitleLibraryFilesAdded: [],
+      subtitleLibraryFilesRemoved: [],
+      subtitleLibraryFilesModified: [],
       libraryId: library.id
     }
   }
@@ -119,5 +152,75 @@ describe('BookScanner.rescanExistingBookLibraryItem', () => {
 
     const links = await Database.bookAuthorModel.findAll({ where: { bookId: book.id, authorId: author.id } })
     expect(links).to.have.lengthOf(1)
+  })
+
+  describe('subtitle sidecar files', () => {
+    beforeEach(() => {
+      sinon.stub(BookScanner, 'getBookMetadataFromScanData').resolves({
+        title: 'Test Book',
+        authors: [],
+        series: []
+      })
+      // Avoid writing metadata files to global.MetadataPath (not set in tests)
+      sinon.stub(BookScanner, 'saveMetadataFile').resolves(null)
+    })
+
+    it('attaches subtitle sidecar files found next to the audio', async () => {
+      const data = scanData()
+      data.subtitleLibraryFiles = [buildLibraryFile('srt-ino', 'subtitles.srt', '.srt'), buildLibraryFile('vtt-ino', 'subtitles.vtt', '.vtt')]
+
+      const result = await BookScanner.rescanExistingBookLibraryItem(libraryItem, data, librarySettings, libraryScan)
+
+      expect(result.wasUpdated).to.be.true
+      expect(book.subtitleFiles).to.have.lengthOf(2)
+      expect(book.subtitleFiles.map((sf) => sf.ino)).to.deep.equal(['srt-ino', 'vtt-ino'])
+      expect(book.subtitleFiles[0].metadata.filename).to.equal('subtitles.srt')
+      expect(book.subtitleFiles[0].metadata.ext).to.equal('.srt')
+    })
+
+    it('attaches subtitle sidecar files even when audiobooksOnly is set', async () => {
+      expect(librarySettings.audiobooksOnly).to.be.true
+      const data = scanData()
+      data.subtitleLibraryFiles = [buildLibraryFile('srt-ino', 'subtitles.srt', '.srt')]
+
+      const result = await BookScanner.rescanExistingBookLibraryItem(libraryItem, data, librarySettings, libraryScan)
+
+      expect(result.wasUpdated).to.be.true
+      expect(book.subtitleFiles).to.have.lengthOf(1)
+    })
+
+    it('removes subtitle files that are no longer in the library item', async () => {
+      book.subtitleFiles = [buildLibraryFile('srt-ino', 'subtitles.srt', '.srt').toJSON()]
+
+      const result = await BookScanner.rescanExistingBookLibraryItem(libraryItem, scanData(), librarySettings, libraryScan)
+
+      expect(result.wasUpdated).to.be.true
+      expect(book.subtitleFiles).to.be.null
+    })
+
+    it('updates modified subtitle files', async () => {
+      const oldSubtitleFile = buildLibraryFile('srt-ino', 'subtitles.srt', '.srt', 100)
+      book.subtitleFiles = [oldSubtitleFile.toJSON()]
+
+      const newSubtitleFile = buildLibraryFile('srt-ino', 'subtitles.srt', '.srt', 200)
+      newSubtitleFile.metadata.mtimeMs = 2
+      const data = scanData()
+      data.subtitleLibraryFiles = [newSubtitleFile]
+      data.subtitleLibraryFilesModified = [{ old: oldSubtitleFile, new: newSubtitleFile }]
+
+      const result = await BookScanner.rescanExistingBookLibraryItem(libraryItem, data, librarySettings, libraryScan)
+
+      expect(result.wasUpdated).to.be.true
+      expect(book.subtitleFiles).to.have.lengthOf(1)
+      expect(book.subtitleFiles[0].metadata.size).to.equal(200)
+      expect(book.subtitleFiles[0].metadata.mtimeMs).to.equal(2)
+    })
+
+    it('does not set subtitleFiles when no subtitle files are scanned or set', async () => {
+      const result = await BookScanner.rescanExistingBookLibraryItem(libraryItem, scanData(), librarySettings, libraryScan)
+
+      expect(book.subtitleFiles ?? null).to.be.null
+      expect(result.wasUpdated).to.be.false
+    })
   })
 })

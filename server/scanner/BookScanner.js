@@ -27,6 +27,21 @@ const NfoFileScanner = require('./NfoFileScanner')
 const AbsMetadataFileScanner = require('./AbsMetadataFileScanner')
 
 /**
+ * Convert a LibraryFile to the subtitle file object stored on Book.subtitleFiles.
+ * Strips LibraryFile-only properties (fileType / isSupplementary) that are not
+ * relevant for subtitle sidecar files.
+ *
+ * @param {LibraryFile} libraryFile
+ * @returns {import('../models/Book').SubtitleFileObject}
+ */
+function subtitleFileFromLibraryFile(libraryFile) {
+  const subtitleFile = libraryFile.toJSON()
+  delete subtitleFile.fileType
+  delete subtitleFile.isSupplementary
+  return subtitleFile
+}
+
+/**
  * Metadata for books pulled from files
  * @typedef BookMetadataObject
  * @property {string} title
@@ -204,6 +219,35 @@ class BookScanner {
       media.ebookFile = ebookLibraryFile
       media.changed('ebookFile', true)
       hasMediaChanges = true
+    }
+
+    // Update subtitle sidecar files (srt/vtt) that were removed, modified or added
+    if (media.subtitleFiles?.length || libraryItemData.subtitleLibraryFiles.length) {
+      const existingSubtitleFiles = media.subtitleFiles || []
+
+      // Remove subtitle files that are no longer in the library item
+      let subtitleFiles = existingSubtitleFiles.filter((sf) => libraryItemData.subtitleLibraryFiles.some((lf) => lf.metadata.path === sf.metadata.path || lf.ino === sf.ino))
+
+      // Update modified subtitle files
+      for (const subtitleFileModified of libraryItemData.subtitleLibraryFilesModified) {
+        const modifiedSubtitleFileIndex = subtitleFiles.findIndex((sf) => sf.metadata.path === subtitleFileModified.old.metadata.path || sf.ino === subtitleFileModified.old.ino)
+        if (modifiedSubtitleFileIndex !== -1) {
+          subtitleFiles[modifiedSubtitleFileIndex] = subtitleFileFromLibraryFile(subtitleFileModified.new)
+        }
+      }
+
+      // Add subtitle files that are not already set on the book
+      for (const subtitleLibraryFile of libraryItemData.subtitleLibraryFiles) {
+        if (!subtitleFiles.some((sf) => sf.ino === subtitleLibraryFile.ino || sf.metadata.path === subtitleLibraryFile.metadata.path)) {
+          subtitleFiles.push(subtitleFileFromLibraryFile(subtitleLibraryFile))
+        }
+      }
+
+      if (JSON.stringify(subtitleFiles) !== JSON.stringify(existingSubtitleFiles)) {
+        media.subtitleFiles = subtitleFiles.length ? subtitleFiles : null
+        media.changed('subtitleFiles', true)
+        hasMediaChanges = true
+      }
     }
 
     const ebookFileScanData = await parseEbookMetadata.parse(media.ebookFile)
@@ -502,12 +546,16 @@ class BookScanner {
     bookMetadata.explicit = !!bookMetadata.explicit // Ensure boolean
     bookMetadata.abridged = !!bookMetadata.abridged // Ensure boolean
 
+    // Attach subtitle sidecar files (srt/vtt) found next to the audio files
+    const subtitleFiles = libraryItemData.subtitleLibraryFiles.map((lf) => subtitleFileFromLibraryFile(lf))
+
     let duration = 0
     scannedAudioFiles.forEach((af) => (duration += !isNaN(af.duration) ? Number(af.duration) : 0))
     const bookObject = {
       ...bookMetadata,
       audioFiles: scannedAudioFiles,
       ebookFile: ebookLibraryFile || null,
+      subtitleFiles: subtitleFiles.length ? subtitleFiles : null,
       duration,
       bookAuthors: [],
       bookSeries: []

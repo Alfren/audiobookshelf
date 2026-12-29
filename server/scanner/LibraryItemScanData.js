@@ -143,6 +143,26 @@ class LibraryItemScanData {
     return this.libraryFiles.filter(lf => globals.SupportedEbookTypes.includes(lf.metadata.ext?.slice(1).toLowerCase() || ''))
   }
 
+  /** @type {LibraryFileModifiedObject[]} */
+  get subtitleLibraryFilesModified() {
+    return this.libraryFilesModified.filter(lf => globals.SupportedSubtitleTypes.includes(lf.old.metadata.ext?.slice(1).toLowerCase() || ''))
+  }
+
+  /** @type {LibraryItem.LibraryFileObject[]} */
+  get subtitleLibraryFilesRemoved() {
+    return this.libraryFilesRemoved.filter(lf => globals.SupportedSubtitleTypes.includes(lf.metadata.ext?.slice(1).toLowerCase() || ''))
+  }
+
+  /** @type {LibraryItem.LibraryFileObject[]} */
+  get subtitleLibraryFilesAdded() {
+    return this.libraryFilesAdded.filter(lf => globals.SupportedSubtitleTypes.includes(lf.metadata.ext?.slice(1).toLowerCase() || ''))
+  }
+
+  /** @type {LibraryItem.LibraryFileObject[]} */
+  get subtitleLibraryFiles() {
+    return this.libraryFiles.filter(lf => globals.SupportedSubtitleTypes.includes(lf.metadata.ext?.slice(1).toLowerCase() || ''))
+  }
+
   /** @type {LibraryItem.LibraryFileObject} */
   get descTxtLibraryFile() {
     return this.libraryFiles.find(lf => lf.metadata.filename === 'desc.txt')

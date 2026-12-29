@@ -299,4 +299,222 @@ describe('LibraryItemController', () => {
       expect(fakeRes.sendStatus.calledWith(403)).to.be.true
     })
   })
+
+  describe('subtitle file endpoint', () => {
+    let libraryItemId
+    let podcastLibraryItemId
+
+    const srtLibraryFile = {
+      ino: 'srt-ino',
+      addedAt: 1,
+      updatedAt: 1,
+      metadata: { filename: 'subtitles.srt', ext: '.srt', path: '/test/subtitles.srt', relPath: 'subtitles.srt', size: 100 }
+    }
+    const vttLibraryFile = {
+      ino: 'vtt-ino',
+      addedAt: 1,
+      updatedAt: 1,
+      metadata: { filename: 'subtitles.vtt', ext: '.vtt', path: '/test/subtitles.vtt', relPath: 'subtitles.vtt', size: 120 }
+    }
+    const audioLibraryFile = {
+      ino: 'audio-ino',
+      addedAt: 1,
+      updatedAt: 1,
+      metadata: { filename: 'track.mp3', ext: '.mp3', path: '/test/track.mp3', relPath: 'track.mp3', size: 1000 }
+    }
+
+    /**
+     * Build a fake res that records header/sendFile calls and resolves sendFile
+     *
+     * @returns {object}
+     */
+    function fakeFileRes() {
+      return {
+        setHeader: sinon.spy(),
+        sendStatus: sinon.spy(),
+        status: sinon.stub().returns({ header: sinon.stub().returnsThis(), send: sinon.spy() }),
+        sendFile: sinon.stub().callsFake((filePath, callback) => callback(null))
+      }
+    }
+
+    beforeEach(async () => {
+      const library = await Database.libraryModel.create({ name: 'Test Library', mediaType: 'book' })
+      const libraryFolder = await Database.libraryFolderModel.create({ path: '/test', libraryId: library.id })
+
+      const book = await Database.bookModel.create({
+        title: 'Test Book',
+        audioFiles: [audioLibraryFile],
+        tags: [],
+        narrators: [],
+        genres: [],
+        chapters: [],
+        subtitleFiles: [srtLibraryFile]
+      })
+      const libraryItem = await Database.libraryItemModel.create({
+        libraryFiles: [audioLibraryFile, srtLibraryFile, vttLibraryFile],
+        mediaId: book.id,
+        mediaType: 'book',
+        libraryId: library.id,
+        libraryFolderId: libraryFolder.id
+      })
+      libraryItemId = libraryItem.id
+
+      const podcastLibrary = await Database.libraryModel.create({ name: 'Podcast Library', mediaType: 'podcast' })
+      const podcastLibraryFolder = await Database.libraryFolderModel.create({ path: '/podcasts', libraryId: podcastLibrary.id })
+      const podcast = await Database.podcastModel.create({ title: 'Test Podcast', tags: [], genres: [], autoDownloadEpisodes: false })
+      const podcastLibraryItem = await Database.libraryItemModel.create({
+        libraryFiles: [],
+        mediaId: podcast.id,
+        mediaType: 'podcast',
+        libraryId: podcastLibrary.id,
+        libraryFolderId: podcastLibraryFolder.id
+      })
+      podcastLibraryItemId = podcastLibraryItem.id
+    })
+
+    it('serves the first subtitle file set on the book as text/plain when no fileid is passed', async () => {
+      const libraryItem = await Database.libraryItemModel.getExpandedById(libraryItemId)
+      const fakeReq = { params: {}, libraryItem, user: { username: 'test' } }
+      const fakeRes = fakeFileRes()
+
+      await LibraryItemController.getSubtitleFile.bind(apiRouter)(fakeReq, fakeRes)
+
+      expect(fakeRes.sendFile.calledOnce).to.be.true
+      expect(fakeRes.sendFile.firstCall.args[0]).to.equal('/test/subtitles.srt')
+      expect(fakeRes.setHeader.calledWith('Content-Type', 'text/plain; charset=utf-8')).to.be.true
+    })
+
+    it('serves the subtitle file matching fileid as text/vtt', async () => {
+      const libraryItem = await Database.libraryItemModel.getExpandedById(libraryItemId)
+      const fakeReq = { params: { fileid: 'vtt-ino' }, libraryItem, user: { username: 'test' } }
+      const fakeRes = fakeFileRes()
+
+      await LibraryItemController.getSubtitleFile.bind(apiRouter)(fakeReq, fakeRes)
+
+      expect(fakeRes.sendFile.calledOnce).to.be.true
+      expect(fakeRes.sendFile.firstCall.args[0]).to.equal('/test/subtitles.vtt')
+      expect(fakeRes.setHeader.calledWith('Content-Type', 'text/vtt')).to.be.true
+    })
+
+    it('falls back to the first subtitle library file when the book has no subtitleFiles set', async () => {
+      const libraryItem = await Database.libraryItemModel.getExpandedById(libraryItemId)
+      libraryItem.media.subtitleFiles = null
+
+      const fakeReq = { params: {}, libraryItem, user: { username: 'test' } }
+      const fakeRes = fakeFileRes()
+
+      await LibraryItemController.getSubtitleFile.bind(apiRouter)(fakeReq, fakeRes)
+
+      expect(fakeRes.sendFile.calledOnce).to.be.true
+      expect(fakeRes.sendFile.firstCall.args[0]).to.equal('/test/subtitles.srt')
+    })
+
+    it('returns 400 when fileid does not match a subtitle file', async () => {
+      const libraryItem = await Database.libraryItemModel.getExpandedById(libraryItemId)
+      const fakeReq = { params: { fileid: 'audio-ino' }, libraryItem, user: { username: 'test' } }
+      const fakeRes = fakeFileRes()
+      fakeRes.status = sinon.stub().returns({ send: sinon.spy() })
+
+      await LibraryItemController.getSubtitleFile.bind(apiRouter)(fakeReq, fakeRes)
+
+      expect(fakeRes.status.calledWith(400)).to.be.true
+      expect(fakeRes.sendFile.called).to.be.false
+    })
+
+    it('returns 404 when the item has no subtitle files', async () => {
+      const libraryItem = await Database.libraryItemModel.getExpandedById(libraryItemId)
+      libraryItem.media.subtitleFiles = null
+      libraryItem.libraryFiles = [audioLibraryFile]
+
+      const fakeReq = { params: {}, libraryItem, user: { username: 'test' } }
+      const fakeRes = fakeFileRes()
+
+      await LibraryItemController.getSubtitleFile.bind(apiRouter)(fakeReq, fakeRes)
+
+      expect(fakeRes.sendStatus.calledWith(404)).to.be.true
+    })
+
+    it('returns 400 for a non-book item', async () => {
+      const libraryItem = await Database.libraryItemModel.getExpandedById(podcastLibraryItemId)
+      const fakeReq = { params: {}, libraryItem, user: { username: 'test' } }
+      const fakeRes = fakeFileRes()
+
+      await LibraryItemController.getSubtitleFile.bind(apiRouter)(fakeReq, fakeRes)
+
+      expect(fakeRes.sendStatus.calledWith(400)).to.be.true
+    })
+
+    it('uses X-Accel-Redirect when global.XAccel is set', async () => {
+      global.XAccel = '/accel'
+      try {
+        const libraryItem = await Database.libraryItemModel.getExpandedById(libraryItemId)
+        const fakeReq = { params: {}, libraryItem, user: { username: 'test' } }
+        const fakeRes = fakeFileRes()
+
+        await LibraryItemController.getSubtitleFile.bind(apiRouter)(fakeReq, fakeRes)
+
+        expect(fakeRes.status.calledWith(204)).to.be.true
+        expect(fakeRes.sendFile.called).to.be.false
+      } finally {
+        global.XAccel = undefined
+      }
+    })
+
+    it('middleware returns 403 when the user cannot access the library item', async () => {
+      const fakeRes = { sendStatus: sinon.spy() }
+      const fakeReq = {
+        params: { id: libraryItemId },
+        method: 'GET',
+        path: `/items/${libraryItemId}/subtitle`,
+        user: {
+          username: 'limited',
+          checkCanAccessLibraryItem: () => false
+        }
+      }
+      const next = sinon.spy()
+
+      await LibraryItemController.middleware.bind(apiRouter)(fakeReq, fakeRes, next)
+
+      expect(fakeRes.sendStatus.calledWith(403)).to.be.true
+      expect(next.called).to.be.false
+    })
+
+    it('middleware returns 404 when fileid does not match a library file', async () => {
+      const fakeRes = { sendStatus: sinon.spy() }
+      const fakeReq = {
+        params: { id: libraryItemId, fileid: 'missing-ino' },
+        method: 'GET',
+        path: `/items/${libraryItemId}/subtitle/missing-ino`,
+        user: {
+          username: 'test',
+          checkCanAccessLibraryItem: () => true
+        }
+      }
+      const next = sinon.spy()
+
+      await LibraryItemController.middleware.bind(apiRouter)(fakeReq, fakeRes, next)
+
+      expect(fakeRes.sendStatus.calledWith(404)).to.be.true
+      expect(next.called).to.be.false
+    })
+
+    it('middleware sets req.libraryFile for a known fileid and continues', async () => {
+      const fakeRes = { sendStatus: sinon.spy() }
+      const fakeReq = {
+        params: { id: libraryItemId, fileid: 'srt-ino' },
+        method: 'GET',
+        path: `/items/${libraryItemId}/subtitle/srt-ino`,
+        user: {
+          username: 'test',
+          checkCanAccessLibraryItem: () => true
+        }
+      }
+      const next = sinon.spy()
+
+      await LibraryItemController.middleware.bind(apiRouter)(fakeReq, fakeRes, next)
+
+      expect(next.calledOnce).to.be.true
+      expect(fakeReq.libraryFile.isSubtitleFile).to.be.true
+    })
+  })
 })
