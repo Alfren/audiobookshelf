@@ -1,3 +1,6 @@
+const fs = require('fs')
+const os = require('os')
+const Path = require('path')
 const { expect } = require('chai')
 const { Sequelize } = require('sequelize')
 const sinon = require('sinon')
@@ -6,6 +9,7 @@ const Database = require('../../../server/Database')
 const Logger = require('../../../server/Logger')
 const BookScanner = require('../../../server/scanner/BookScanner')
 const LibraryScan = require('../../../server/scanner/LibraryScan')
+const parseEbookMetadata = require('../../../server/utils/parsers/parseEbookMetadata')
 
 describe('BookScanner.rescanExistingBookLibraryItem', () => {
   /** @type {import('../../../server/models/Library')} */
@@ -119,5 +123,160 @@ describe('BookScanner.rescanExistingBookLibraryItem', () => {
 
     const links = await Database.bookAuthorModel.findAll({ where: { bookId: book.id, authorId: author.id } })
     expect(links).to.have.lengthOf(1)
+  })
+})
+
+describe('BookScanner.rescanExistingBookLibraryItem ebook-only', () => {
+  /** @type {import('../../../server/models/Library')} */
+  let library
+  /** @type {import('../../../server/models/LibraryItem')} */
+  let libraryItem
+  /** @type {import('../../../server/models/Book')} */
+  let book
+  /** @type {LibraryScan} */
+  let libraryScan
+  let metadataPath
+
+  function audioFileObject(path) {
+    return {
+      ino: `ino-${path}`,
+      metadata: {
+        path,
+        ext: '.m4b',
+        filename: 'audio.m4b'
+      },
+      duration: 100,
+      discNumFromFilename: null,
+      discNumFromMeta: null,
+      trackNumFromFilename: null,
+      trackNumFromMeta: null
+    }
+  }
+
+  beforeEach(async () => {
+    global.ServerSettings = {}
+    metadataPath = fs.mkdtempSync(Path.join(os.tmpdir(), 'abs-ebook-only-test-'))
+    global.MetadataPath = metadataPath
+    Database.sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false })
+    Database.sequelize.uppercaseFirst = (str) => (str ? `${str[0].toUpperCase()}${str.substr(1)}` : '')
+    await Database.buildModels()
+
+    sinon.stub(Logger, 'info')
+    sinon.stub(Logger, 'debug')
+    sinon.stub(Logger, 'warn')
+    sinon.stub(Logger, 'error')
+    sinon.stub(parseEbookMetadata, 'parse').resolves(null)
+
+    library = await Database.libraryModel.create({ name: 'Test Library', mediaType: 'book' })
+    const libraryFolder = await Database.libraryFolderModel.create({ path: '/test', libraryId: library.id })
+    book = await Database.bookModel.create({
+      title: 'Test Book',
+      audioFiles: [audioFileObject('/test/audio.m4b')],
+      duration: 100,
+      tags: [],
+      narrators: [],
+      genres: [],
+      chapters: [],
+      coverPath: '/cover.jpg'
+    })
+    libraryItem = await Database.libraryItemModel.create({
+      libraryFiles: [],
+      mediaId: book.id,
+      mediaType: 'book',
+      libraryId: library.id,
+      libraryFolderId: libraryFolder.id
+    })
+    sinon.stub(libraryItem, 'getMedia').callsFake(async () => {
+      book.authors = []
+      book.series = []
+      return book
+    })
+
+    libraryScan = new LibraryScan()
+    libraryScan.library = library
+  })
+
+  afterEach(async () => {
+    sinon.restore()
+    await Database.sequelize.sync({ force: true })
+    fs.rmSync(metadataPath, { recursive: true, force: true })
+  })
+
+  function scanData(overrides = {}) {
+    return {
+      hasAudioFileChanges: false,
+      audioLibraryFiles: [],
+      audioLibraryFilesAdded: [],
+      audioLibraryFilesRemoved: [],
+      audioLibraryFilesModified: [],
+      imageLibraryFiles: [],
+      imageLibraryFilesRemoved: [],
+      imageLibraryFilesModified: [],
+      ebookLibraryFiles: [],
+      ebookLibraryFilesModified: [],
+      libraryId: library.id,
+      checkAudioFileRemoved: () => false,
+      ...overrides
+    }
+  }
+
+  it('removes audio files from books when the library is ebook-only', async () => {
+    sinon.stub(BookScanner, 'getBookMetadataFromScanData').resolves({
+      title: 'Test Book',
+      authors: [],
+      series: []
+    })
+
+    const result = await BookScanner.rescanExistingBookLibraryItem(libraryItem, scanData(), { audiobooksOnly: false, ebooksOnly: true }, libraryScan)
+
+    expect(book.audioFiles).to.be.empty
+    expect(book.duration).to.equal(0)
+    expect(result.wasUpdated).to.be.true
+    // Book has no audio files and no ebook file so it is considered missing
+    expect(libraryItem.isMissing).to.be.true
+  })
+
+  it('keeps the ebook file and removes audio files when the library is ebook-only', async () => {
+    sinon.stub(BookScanner, 'getBookMetadataFromScanData').resolves({
+      title: 'Test Book',
+      authors: [],
+      series: []
+    })
+
+    const ebookLibraryFile = {
+      ino: 'ino-epub',
+      metadata: {
+        path: '/test/book.epub',
+        ext: '.epub',
+        filename: 'book.epub'
+      },
+      toJSON() {
+        return this
+      }
+    }
+
+    const result = await BookScanner.rescanExistingBookLibraryItem(libraryItem, scanData({ ebookLibraryFiles: [ebookLibraryFile] }), { audiobooksOnly: false, ebooksOnly: true }, libraryScan)
+
+    expect(book.audioFiles).to.be.empty
+    expect(book.duration).to.equal(0)
+    expect(book.ebookFile).to.not.be.null
+    expect(book.ebookFile.ebookFormat).to.equal('epub')
+    expect(result.wasUpdated).to.be.true
+    expect(libraryItem.isMissing).to.not.be.true
+  })
+
+  it('keeps audio files when audiobooksOnly takes precedence over ebooksOnly', async () => {
+    sinon.stub(BookScanner, 'getBookMetadataFromScanData').resolves({
+      title: 'Test Book',
+      authors: [],
+      series: []
+    })
+
+    const result = await BookScanner.rescanExistingBookLibraryItem(libraryItem, scanData(), { audiobooksOnly: true, ebooksOnly: true }, libraryScan)
+
+    expect(book.audioFiles).to.have.lengthOf(1)
+    expect(book.duration).to.equal(100)
+    expect(result.wasUpdated).to.be.true
+    expect(libraryItem.isMissing).to.not.be.true
   })
 })

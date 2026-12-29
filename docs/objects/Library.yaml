@@ -49,6 +49,10 @@ components:
           description: Whether the library should ignore ebook files and only allow ebook files to be supplementary.
           type: boolean
           example: false
+        ebooksOnly:
+          description: Whether the library should ignore audio files and only scan ebook files. If audiobooksOnly is also set, audiobooksOnly takes precedence.
+          type: boolean
+          example: false
         hideSingleBookSeries:
           description: Whether to hide series with only one book.
           type: boolean

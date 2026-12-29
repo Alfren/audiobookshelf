@@ -317,7 +317,7 @@ class LibraryScanner {
     }
 
     const fileItems = await fileUtils.recurseFiles(folderPath)
-    const libraryItemGrouping = scanUtils.groupFileItemsIntoLibraryItemDirs(library.mediaType, fileItems, library.settings.audiobooksOnly)
+    const libraryItemGrouping = scanUtils.groupFileItemsIntoLibraryItemDirs(library.mediaType, fileItems, library.settings.audiobooksOnly, false, library.settings.ebooksOnly)
 
     if (!Object.keys(libraryItemGrouping).length) {
       Logger.error(`Root path has no media folders: ${folderPath}`)
@@ -415,7 +415,7 @@ class LibraryScanner {
       const folder = library.libraryFolders[0]
 
       const filePathItems = folderGroups[folderId].fileUpdates.map((fileUpdate) => fileUtils.getFilePathItemFromFileUpdate(fileUpdate))
-      const fileUpdateGroup = scanUtils.groupFileItemsIntoLibraryItemDirs(library.mediaType, filePathItems, !!library.settings?.audiobooksOnly, true)
+      const fileUpdateGroup = scanUtils.groupFileItemsIntoLibraryItemDirs(library.mediaType, filePathItems, !!library.settings?.audiobooksOnly, true, !!library.settings?.ebooksOnly)
 
       if (!Object.keys(fileUpdateGroup).length) {
         Logger.info(`[LibraryScanner] No important changes to scan for in folder "${folderId}"`)
@@ -613,6 +613,10 @@ class LibraryScanner {
       } else if (library.settings.audiobooksOnly && !hasAudioFiles(fileUpdateGroup, itemDir)) {
         Logger.debug(`[LibraryScanner] Folder update for relative path "${itemDir}" has no audio files`)
         continue
+      } else if (!library.settings.audiobooksOnly && library.settings.ebooksOnly && !hasEbookFiles(fileUpdateGroup, itemDir)) {
+        // Ebook-only libraries ignore folders without ebook files (audiobooksOnly takes precedence if both are set)
+        Logger.debug(`[LibraryScanner] Folder update for relative path "${itemDir}" has no ebook files`)
+        continue
       } else if (!(await fs.pathExists(fullPath))) {
         Logger.info(`[LibraryScanner] File update group "${itemDir}" does not exist - ignoring`)
 
@@ -675,6 +679,10 @@ function ItemToItemInoMatch(libraryItem1, libraryItem2) {
 
 function hasAudioFiles(fileUpdateGroup, itemDir) {
   return isSingleMediaFile(fileUpdateGroup, itemDir) ? scanUtils.checkFilepathIsAudioFile(fileUpdateGroup[itemDir]) : fileUpdateGroup[itemDir].some(scanUtils.checkFilepathIsAudioFile)
+}
+
+function hasEbookFiles(fileUpdateGroup, itemDir) {
+  return isSingleMediaFile(fileUpdateGroup, itemDir) ? scanUtils.checkFilepathIsEbookFile(fileUpdateGroup[itemDir]) : fileUpdateGroup[itemDir].some(scanUtils.checkFilepathIsEbookFile)
 }
 
 function isSingleMediaFile(fileUpdateGroup, itemDir) {

@@ -360,6 +360,9 @@ class LibraryItem extends Model {
   static async getPersonalizedShelves(library, user, include, limit) {
     const fullStart = Date.now() // Used for testing load times
 
+    // Ebook-only libraries hide audio-oriented shelves (audiobooksOnly takes precedence if both are set)
+    const hideAudioShelves = !library.settings?.audiobooksOnly && !!library.settings?.ebooksOnly
+
     const shelves = []
 
     const timed = async (loader) => {
@@ -377,7 +380,7 @@ class LibraryItem extends Model {
       const ebookOnlyItemsInProgress = itemsInProgressPayload.items.filter((li) => li.media.ebookFormat && !li.media.numTracks)
       const audioItemsInProgress = itemsInProgressPayload.items.filter((li) => li.media.numTracks || li.mediaType === 'podcast')
 
-      if (audioItemsInProgress.length) {
+      if (!hideAudioShelves && audioItemsInProgress.length) {
         shelves.push({
           id: 'continue-listening',
           label: 'Continue Listening',
@@ -474,7 +477,7 @@ class LibraryItem extends Model {
         const ebookOnlyItemsInProgress = mediaFinishedPayload.items.filter((li) => li.media.ebookFormat && !li.media.numTracks)
         const audioItemsInProgress = mediaFinishedPayload.items.filter((li) => li.media.numTracks || li.mediaType === 'podcast')
 
-        if (audioItemsInProgress.length) {
+        if (!hideAudioShelves && audioItemsInProgress.length) {
           shelves.push({
             id: 'listen-again',
             label: 'Listen Again',

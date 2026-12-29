@@ -82,8 +82,20 @@ class BookScanner {
       ]
     })
 
-    let hasMediaChanges = libraryItemData.hasAudioFileChanges || libraryItemData.audioLibraryFiles.length !== media.audioFiles.length
-    if (hasMediaChanges) {
+    // Ebook-only libraries ignore audio files, mirroring how audiobook-only libraries ignore ebook files
+    // If both settings are set, audiobooksOnly takes precedence
+    const ignoreAudioFiles = !librarySettings.audiobooksOnly && !!librarySettings.ebooksOnly
+
+    let hasMediaChanges = ignoreAudioFiles ? false : libraryItemData.hasAudioFileChanges || libraryItemData.audioLibraryFiles.length !== media.audioFiles.length
+    if (ignoreAudioFiles) {
+      if (media.audioFiles.length) {
+        libraryScan.addLog(LogLevel.DEBUG, `Removing audio files from book "${media.title}" because library is ebook-only`)
+        media.audioFiles = []
+        media.duration = 0
+        media.changed('audioFiles', true)
+        hasMediaChanges = true
+      }
+    } else if (hasMediaChanges) {
       // Filter out audio files that were removed
       media.audioFiles = media.audioFiles.filter((af) => !libraryItemData.checkAudioFileRemoved(af))
 
@@ -478,9 +490,13 @@ class BookScanner {
    * @returns {Promise<import('../models/LibraryItem')>}
    */
   async scanNewBookLibraryItem(libraryItemData, librarySettings, libraryScan) {
+    // Ebook-only libraries ignore audio files, mirroring how audiobook-only libraries ignore ebook files
+    // If both settings are set, audiobooksOnly takes precedence
+    const ignoreAudioFiles = !librarySettings.audiobooksOnly && !!librarySettings.ebooksOnly
+
     // Scan audio files found
-    let scannedAudioFiles = await AudioFileScanner.executeMediaFileScans(libraryItemData.mediaType, libraryItemData, libraryItemData.audioLibraryFiles)
-    scannedAudioFiles = AudioFileScanner.runSmartTrackOrder(libraryItemData.relPath, scannedAudioFiles)
+    let scannedAudioFiles = ignoreAudioFiles ? [] : await AudioFileScanner.executeMediaFileScans(libraryItemData.mediaType, libraryItemData, libraryItemData.audioLibraryFiles)
+    if (!ignoreAudioFiles) scannedAudioFiles = AudioFileScanner.runSmartTrackOrder(libraryItemData.relPath, scannedAudioFiles)
 
     // Find ebook file (prefer epub)
     let ebookLibraryFile = librarySettings.audiobooksOnly ? null : libraryItemData.ebookLibraryFiles.find((lf) => lf.metadata.ext.slice(1).toLowerCase() === 'epub') || libraryItemData.ebookLibraryFiles[0]
