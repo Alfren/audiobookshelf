@@ -3,6 +3,8 @@ const Path = require('path')
 const ssrfFilter = require('ssrf-req-filter')
 const exec = require('child_process').exec
 const fs = require('../libs/fsExtra')
+const fsSync = require('fs')
+const ignore = require('ignore')
 const rra = require('../libs/recursiveReaddirAsync')
 const Logger = require('../Logger')
 const { AudioMimeType } = require('./constants')
@@ -177,6 +179,110 @@ module.exports.shouldIgnoreFile = (path) => {
 }
 
 /**
+ * Parse the contents of a .ignore file as gitignore-style patterns
+ * (negations, anchoring, globbing, dir-only patterns are all supported by the ignore package).
+ *
+ * Backward compatibility: a .ignore file without effective patterns (empty or comments only)
+ * returns null, which keeps its legacy behavior of flagging the containing directory as ignored.
+ *
+ * @param {string} contents - raw contents of the .ignore file
+ * @returns {object|null} ignore matcher instance, or null when the file has no patterns
+ */
+function parseIgnorePatterns(contents) {
+  const normalizedContents = String(contents).replace(/\r\n/g, '\n')
+  const hasPatterns = normalizedContents.split('\n').some((line) => {
+    const trimmedLine = line.trim()
+    return trimmedLine && !trimmedLine.startsWith('#')
+  })
+  if (!hasPatterns) return null
+  return ignore().add(normalizedContents)
+}
+
+/**
+ * Check a full file path against .ignore pattern matchers (ordered shallowest directory first).
+ *
+ * Nested .ignore files refine their parent's rules: a deeper .ignore file can re-include a file
+ * ignored by a parent .ignore file, unless the parent file ignored the containing directory
+ * itself (git semantics: a file cannot be re-included if a parent directory is excluded).
+ *
+ * @param {string} fullpath - full posix path of the file
+ * @param {{ dir: string, ig: object }[]} ignoreMatchers - matchers with their base directory (trailing slash)
+ * @returns {boolean} true when the path is ignored by the patterns
+ */
+function isIgnoredByMatchers(fullpath, ignoreMatchers) {
+  let ignored = false
+  for (const { dir, ig } of ignoreMatchers) {
+    if (!fullpath.startsWith(dir)) continue
+
+    const relPath = fullpath.slice(dir.length)
+    const checkResult = ig.checkIgnore(relPath)
+    if (checkResult.unignored) {
+      ignored = false
+    } else if (checkResult.ignored) {
+      // Git cannot re-include a file when its containing directory is ignored
+      const dirname = Path.posix.dirname(relPath)
+      if (dirname !== '.' && ig.checkIgnore(dirname + '/').ignored) {
+        return true
+      }
+      ignored = true
+    }
+  }
+  return ignored
+}
+
+/**
+ * Check if a path relative to a library folder root should be ignored based on .ignore files
+ * found in the folder root or in any parent directory within it.
+ *
+ * Keeps Watcher realtime events consistent with scans (see recurseFiles). .ignore files are
+ * read synchronously because they are expected to be small and this runs on watcher events.
+ *
+ * @param {string} folderPath - absolute path of the library folder root
+ * @param {string} relPath - file path relative to folderPath
+ * @returns {boolean} true when the path should be ignored
+ */
+module.exports.shouldIgnoreByIgnoreFiles = (folderPath, relPath) => {
+  if (!folderPath || !relPath) return false
+
+  const rootDir = filePathToPOSIX(folderPath)
+  const baseDir = rootDir.endsWith('/') ? rootDir : rootDir + '/'
+  let rel = relPath
+  if (rel.startsWith('/')) rel = rel.slice(1)
+
+  // Directories from the folder root down to the file's containing directory
+  const dirs = [baseDir]
+  let currentDir = baseDir
+  for (const segment of rel.split('/').slice(0, -1)) {
+    currentDir += segment + '/'
+    dirs.push(currentDir)
+  }
+
+  const ignoreMatchers = []
+  for (const dir of dirs) {
+    const ignoreFilePath = dir + '.ignore'
+    if (!fsSync.existsSync(ignoreFilePath)) continue
+
+    let contents = ''
+    try {
+      contents = fsSync.readFileSync(ignoreFilePath, 'utf8')
+    } catch (err) {
+      Logger.error(`[fileUtils] Failed to read .ignore file "${ignoreFilePath}"`, err)
+      continue
+    }
+
+    const matcher = parseIgnorePatterns(contents)
+    if (matcher) {
+      ignoreMatchers.push({ dir, ig: matcher })
+    } else {
+      // Empty .ignore file flags the whole directory as ignored (backward compatible behavior)
+      return true
+    }
+  }
+
+  return isIgnoredByMatchers(baseDir + rel, ignoreMatchers)
+}
+
+/**
  * @typedef FilePathItem
  * @property {string} name - file name e.g. "audiofile.m4b"
  * @property {string} path - fullpath excluding folder e.g. "Author/Book/audiofile.m4b"
@@ -219,7 +325,38 @@ module.exports.recurseFiles = async (path, relPathToReplace = null) => {
     return []
   }
 
-  const directoriesToIgnore = []
+  // Read .ignore files found in this scan to build the ignore rules.
+  // An empty .ignore file flags its containing directory as ignored (backward compatible behavior).
+  // A non-empty .ignore file provides gitignore-style patterns applied relative to its directory.
+  const ignoreDirs = []
+  const ignoreMatchers = []
+  const ignoreFileItems = list.filter((item) => item.name === '.ignore' && !item.error)
+  if (ignoreFileItems.length) {
+    const ignoreFileContents = await Promise.all(
+      ignoreFileItems.map((item) =>
+        fs
+          .readFile(item.fullname, 'utf8')
+          .catch((err) => {
+            Logger.error(`[fileUtils] Failed to read .ignore file "${item.fullname}"`, err)
+            return null
+          })
+          .then((contents) => (contents === null ? null : String(contents)))
+      )
+    )
+    for (let i = 0; i < ignoreFileItems.length; i++) {
+      const dirname = filePathToPOSIX(Path.dirname(ignoreFileItems[i].fullname))
+      const matcher = ignoreFileContents[i] === null ? null : parseIgnorePatterns(ignoreFileContents[i])
+      if (matcher) {
+        ignoreMatchers.push({ dir: dirname + '/', ig: matcher })
+      } else {
+        // A .ignore file that is empty, comments only, or unreadable keeps its legacy flag behavior
+        Logger.debug(`[fileUtils] .ignore found - ignoring directory "${dirname}"`)
+        ignoreDirs.push(dirname)
+      }
+    }
+    // Shallowest first so nested .ignore files can refine parent patterns
+    ignoreMatchers.sort((a, b) => a.dir.length - b.dir.length)
+  }
 
   list = list
     .filter((item) => {
@@ -231,14 +368,10 @@ module.exports.recurseFiles = async (path, relPathToReplace = null) => {
       item.fullname = filePathToPOSIX(item.fullname)
       item.path = filePathToPOSIX(item.path)
       const relpath = item.fullname.replace(relPathToReplace, '')
-      let reldirname = Path.dirname(relpath)
-      if (reldirname === '.') reldirname = ''
-      const dirname = Path.dirname(item.fullname)
 
-      // Directory has a file named ".ignore" flag directory and ignore
-      if (item.name === '.ignore' && reldirname && reldirname !== '.' && !directoriesToIgnore.includes(dirname)) {
-        Logger.debug(`[fileUtils] .ignore found - ignoring directory "${reldirname}"`)
-        directoriesToIgnore.push(dirname)
+      // .ignore files are never part of scan results. Their containing directory is either
+      // flagged as ignored (empty file) or pattern rules are applied to its tree (non-empty file)
+      if (item.name === '.ignore') {
         return false
       }
 
@@ -252,11 +385,18 @@ module.exports.recurseFiles = async (path, relPathToReplace = null) => {
       return true
     })
     .filter((item) => {
-      // Filter out items in ignore directories
-      if (directoriesToIgnore.some((dir) => item.fullname.startsWith(dir + '/'))) {
+      // Filter out items in directories flagged by an empty .ignore file
+      if (ignoreDirs.some((dir) => item.fullname.startsWith(dir + '/'))) {
         Logger.debug(`[fileUtils] Ignoring path in dir with .ignore "${item.fullname}"`)
         return false
       }
+
+      // Filter out items matched by .ignore patterns (gitignore-style)
+      if (ignoreMatchers.length && isIgnoredByMatchers(item.fullname, ignoreMatchers)) {
+        Logger.debug(`[fileUtils] Ignoring path matched by .ignore patterns "${item.fullname}"`)
+        return false
+      }
+
       return true
     })
     .map((item) => {

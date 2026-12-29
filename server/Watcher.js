@@ -5,7 +5,7 @@ const Logger = require('./Logger')
 const Task = require('./objects/Task')
 const TaskManager = require('./managers/TaskManager')
 
-const { filePathToPOSIX, isSameOrSubPath, getFileMTimeMs, shouldIgnoreFile } = require('./utils/fileUtils')
+const { filePathToPOSIX, isSameOrSubPath, getFileMTimeMs, shouldIgnoreFile, shouldIgnoreByIgnoreFiles } = require('./utils/fileUtils')
 
 /**
  * @typedef PendingFileUpdate
@@ -290,6 +290,12 @@ class FolderWatcher extends EventEmitter {
     const shouldIgnore = shouldIgnoreFile(relPath)
     if (shouldIgnore) {
       Logger.debug(`[Watcher] Ignoring ${shouldIgnore} - "${relPath}"`)
+      return false
+    }
+
+    // Check .ignore pattern files in the folder hierarchy (keeps watcher consistent with scans)
+    if (shouldIgnoreByIgnoreFiles(folder.path, relPath)) {
+      Logger.debug(`[Watcher] Ignoring path matched by .ignore patterns - "${relPath}"`)
       return false
     }
 
