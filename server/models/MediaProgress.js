@@ -1,6 +1,6 @@
 const { DataTypes, Model } = require('sequelize')
 const Logger = require('../Logger')
-const { isNullOrNaN } = require('../utils')
+const { isNullOrNaN, clampPlaybackRate } = require('../utils')
 
 class MediaProgress extends Model {
   constructor(values, options) {
@@ -164,6 +164,7 @@ class MediaProgress extends Model {
       mediaItemType: this.mediaItemType,
       duration: this.duration,
       progress: this.extraData?.progress || 0,
+      playbackRate: this.extraData?.playbackRate ?? null,
       currentTime: this.currentTime,
       isFinished: !!this.isFinished,
       hideFromContinueListening: !!this.hideFromContinueListening,
@@ -189,6 +190,16 @@ class MediaProgress extends Model {
    */
   async applyProgressUpdate(progressPayload) {
     if (!this.extraData) this.extraData = {}
+
+    // Per-item playback rate is stored alongside progress in extraData.
+    // Invalid or missing values are ignored so a stored rate survives
+    // progress updates (e.g. session sync) that do not carry it.
+    const playbackRate = clampPlaybackRate(progressPayload.playbackRate)
+    if (playbackRate !== null) {
+      this.extraData.playbackRate = playbackRate
+      this.changed('extraData', true)
+    }
+
     if (progressPayload.isFinished !== undefined) {
       if (progressPayload.isFinished && !this.isFinished) {
         this.finishedAt = progressPayload.finishedAt || Date.now()

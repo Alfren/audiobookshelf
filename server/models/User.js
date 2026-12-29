@@ -4,7 +4,7 @@ const { LRUCache } = require('lru-cache')
 
 const Logger = require('../Logger')
 const SocketAuthority = require('../SocketAuthority')
-const { isNullOrNaN } = require('../utils')
+const { isNullOrNaN, clampPlaybackRate } = require('../utils')
 
 class UserCache {
   constructor() {
@@ -68,6 +68,7 @@ const { DataTypes, Model } = sequelize
  * @property {string} [episodeId]
  * @property {number} [duration]
  * @property {number} [progress]
+ * @property {number} [playbackRate]
  * @property {number} [currentTime]
  * @property {boolean} [isFinished]
  * @property {boolean} [hideFromContinueListening]
@@ -828,6 +829,10 @@ class User extends Model {
           libraryItemId: progressPayload.libraryItemId,
           progress: isNullOrNaN(progressPayload.progress) ? 0 : Number(progressPayload.progress)
         }
+      }
+      const playbackRate = clampPlaybackRate(progressPayload.playbackRate)
+      if (playbackRate !== null) {
+        newMediaProgressPayload.extraData.playbackRate = playbackRate
       }
       if (newMediaProgressPayload.isFinished) {
         newMediaProgressPayload.finishedAt = newMediaProgressPayload.finishedAt || new Date()

@@ -71,6 +71,28 @@ module.exports.clampPositiveInt = (value, max) => {
   return Math.min(Math.floor(value), max)
 }
 
+/**
+ * Minimum and maximum per-item playback rates, matching client bounds
+ */
+const MIN_PLAYBACK_RATE = 0.5
+const MAX_PLAYBACK_RATE = 10
+
+/**
+ * Parse and clamp a per-item playback rate from a progress payload.
+ * Accepts numbers and numeric strings; returns null for anything else
+ * (missing, non-numeric, non-finite) so callers can ignore invalid input.
+ *
+ * @param {unknown} value
+ * @returns {number|null}
+ */
+module.exports.clampPlaybackRate = (value) => {
+  if (typeof value !== 'number' && typeof value !== 'string') return null
+  if (typeof value === 'string' && value.trim() === '') return null
+  const rate = Number(value)
+  if (!Number.isFinite(rate)) return null
+  return Math.min(MAX_PLAYBACK_RATE, Math.max(MIN_PLAYBACK_RATE, rate))
+}
+
 const xmlToJSON = (xml) => {
   return new Promise((resolve, reject) => {
     parseString(xml, (err, results) => {
