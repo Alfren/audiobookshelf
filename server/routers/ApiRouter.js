@@ -85,6 +85,7 @@ class ApiRouter {
     this.router.get('/libraries/:id/search', LibraryController.middleware.bind(this), LibraryController.search.bind(this))
     this.router.get('/libraries/:id/stats', LibraryController.middleware.bind(this), LibraryController.stats.bind(this))
     this.router.get('/libraries/:id/authors', LibraryController.middleware.bind(this), LibraryController.getAuthors.bind(this))
+    this.router.post('/libraries/:id/authors/purge-empty', LibraryController.middleware.bind(this), LibraryController.purgeEmptyAuthors.bind(this))
     this.router.get('/libraries/:id/narrators', LibraryController.middleware.bind(this), LibraryController.getNarrators.bind(this))
     this.router.patch('/libraries/:id/narrators/:narratorId', LibraryController.middleware.bind(this), LibraryController.updateNarrator.bind(this))
     this.router.delete('/libraries/:id/narrators/:narratorId', LibraryController.middleware.bind(this), LibraryController.removeNarrator.bind(this))
@@ -481,14 +482,41 @@ class ApiRouter {
   async checkRemoveAuthorsWithNoBooks(authorIds) {
     if (!authorIds?.length) return
 
+    try {
+      await this.removeEmptyAuthors({ id: authorIds })
+    } catch (error) {
+      Logger.error(`[ApiRouter] Error removing authors: ${error.message}`)
+    }
+  }
+
+  /**
+   * Remove all authors in a library with no books and unset asin, description and imagePath.
+   * Sweeps the pre-existing orphan author backlog, which scan-time cleanup does not re-check.
+   *
+   * @param {string} libraryId
+   * @returns {Promise<number>} number of authors removed
+   */
+  async purgeEmptyAuthorsInLibrary(libraryId) {
+    return this.removeEmptyAuthors({ libraryId })
+  }
+
+  /**
+   * Transactionally remove candidate authors that have no book links and no asin,
+   * description or imagePath (the guard protects curated author profiles).
+   * Emits author_removed and cleans filter data for each removed author.
+   *
+   * @param {object} candidateWhere where clause of candidate authors, e.g. { id: [...] } or { libraryId }
+   * @returns {Promise<number>} number of authors removed
+   */
+  async removeEmptyAuthors(candidateWhere) {
     const transaction = await Database.sequelize.transaction()
     try {
       // Select authors with locking to prevent concurrent updates
-      const bookAuthorsToRemove = (
+      const authorsToRemove = (
         await Database.authorModel.findAll({
           where: [
             {
-              id: authorIds,
+              ...candidateWhere,
               asin: {
                 [sequelize.Op.or]: [null, '']
               },
@@ -507,10 +535,10 @@ class ApiRouter {
         })
       ).map((au) => ({ id: au.id, name: au.name, libraryId: au.libraryId }))
 
-      if (bookAuthorsToRemove.length) {
+      if (authorsToRemove.length) {
         await Database.authorModel.destroy({
           where: {
-            id: bookAuthorsToRemove.map((au) => au.id)
+            id: authorsToRemove.map((au) => au.id)
           },
           transaction
         })
@@ -519,15 +547,16 @@ class ApiRouter {
       await transaction.commit()
 
       // Remove all book authors after completing remove from database
-      bookAuthorsToRemove.forEach(({ id, name, libraryId }) => {
+      authorsToRemove.forEach(({ id, name, libraryId }) => {
         Database.removeAuthorFromFilterData(libraryId, id)
         // TODO: Clients were expecting full author in payload but its unnecessary
         SocketAuthority.libraryEmitter('author_removed', { id, libraryId }, libraryId)
         Logger.info(`[ApiRouter] Removed author "${name}" with no books`)
       })
+      return authorsToRemove.length
     } catch (error) {
       await transaction.rollback()
-      Logger.error(`[ApiRouter] Error removing authors: ${error.message}`)
+      throw error
     }
   }
 

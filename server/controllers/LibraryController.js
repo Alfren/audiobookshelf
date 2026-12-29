@@ -1108,6 +1108,29 @@ class LibraryController {
   }
 
   /**
+   * POST: /api/libraries/:id/authors/purge-empty
+   * Remove all authors in the library with no books and no asin, description or imagePath.
+   * Admin only. Idempotent: a library with no orphan authors returns { purged: 0 }.
+   *
+   * @param {LibraryControllerRequest} req
+   * @param {Response} res
+   */
+  async purgeEmptyAuthors(req, res) {
+    if (!req.user.isAdminOrUp) {
+      Logger.error(`[LibraryController] Non-admin user "${req.user.username}" attempted to purge empty authors of library "${req.library.name}"`)
+      return res.sendStatus(403)
+    }
+
+    try {
+      const purged = await this.purgeEmptyAuthorsInLibrary(req.library.id)
+      res.json({ purged })
+    } catch (error) {
+      Logger.error(`[LibraryController] Failed to purge empty authors of library "${req.library.name}": ${error.message}`)
+      res.status(500).send('Failed to purge empty authors')
+    }
+  }
+
+  /**
    * GET: /api/libraries/:id/narrators
    *
    * @param {LibraryControllerRequest} req

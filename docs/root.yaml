@@ -35,6 +35,8 @@ paths:
     $ref: './controllers/LibraryController.yaml#/paths/~1api~1libraries~1{id}'
   /api/libraries/{id}/authors:
     $ref: './controllers/LibraryController.yaml#/paths/~1api~1libraries~1{id}~1authors'
+  /api/libraries/{id}/authors/purge-empty:
+    $ref: './controllers/LibraryController.yaml#/paths/~1api~1libraries~1{id}~1authors~1purge-empty'
   /api/libraries/{id}/items:
     $ref: './controllers/LibraryController.yaml#/paths/~1api~1libraries~1{id}~1items'
   /api/libraries/{id}/issues:
