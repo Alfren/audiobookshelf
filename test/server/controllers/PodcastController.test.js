@@ -975,3 +975,402 @@ describe('PodcastController batch episode endpoints', () => {
     })
   })
 })
+
+
+describe('PodcastController.parseResolvedEpisodesQuery', () => {
+  const { parseResolvedEpisodesQuery } = PodcastController
+
+  it('applies defaults when no params are set', () => {
+    expect(parseResolvedEpisodesQuery({})).to.deep.equal({
+      podcastIds: null,
+      progress: null,
+      sort: 'newest',
+      limit: 100
+    })
+  })
+
+  it('parses comma-separated and repeated podcastIds', () => {
+    expect(parseResolvedEpisodesQuery({ podcastIds: 'abc, def ' }).podcastIds).to.deep.equal(['abc', 'def'])
+    expect(parseResolvedEpisodesQuery({ podcastIds: ['abc', 'def'] }).podcastIds).to.deep.equal(['abc', 'def'])
+  })
+
+  it('accepts valid progress and sort values', () => {
+    expect(parseResolvedEpisodesQuery({ progress: 'unplayed', sort: 'oldest' })).to.deep.equal({
+      podcastIds: null,
+      progress: 'unplayed',
+      sort: 'oldest',
+      limit: 100
+    })
+    expect(parseResolvedEpisodesQuery({ progress: 'in-progress' }).progress).to.equal('in-progress')
+    expect(parseResolvedEpisodesQuery({ progress: 'finished' }).progress).to.equal('finished')
+    expect(parseResolvedEpisodesQuery({ sort: 'newest' }).sort).to.equal('newest')
+  })
+
+  it('caps limit at 500 and rejects invalid limits', () => {
+    expect(parseResolvedEpisodesQuery({ limit: '25' }).limit).to.equal(25)
+    expect(parseResolvedEpisodesQuery({ limit: '500' }).limit).to.equal(500)
+    expect(parseResolvedEpisodesQuery({ limit: '1000' }).limit).to.equal(500)
+    for (const limit of ['abc', '0', '-1', '1.5']) {
+      expect(parseResolvedEpisodesQuery({ limit }).errorStatus).to.equal(400)
+    }
+  })
+
+  it('rejects invalid progress and sort values', () => {
+    expect(parseResolvedEpisodesQuery({ progress: 'started' }).errorStatus).to.equal(400)
+    expect(parseResolvedEpisodesQuery({ sort: 'title' }).errorStatus).to.equal(400)
+  })
+
+  it('rejects empty or malformed podcastIds', () => {
+    expect(parseResolvedEpisodesQuery({ podcastIds: ',,' }).errorStatus).to.equal(400)
+    expect(parseResolvedEpisodesQuery({ podcastIds: '  ' }).errorStatus).to.equal(400)
+    expect(parseResolvedEpisodesQuery({ podcastIds: [123] }).errorStatus).to.equal(400)
+  })
+})
+
+describe('PodcastController.getResolvedEpisodes', () => {
+  let library
+  let libraryFolder
+  let podcast1
+  let podcast2
+  let podcastItem1
+  let podcastItem2
+  let episode1
+  let episode2
+  let episode3
+  let episode4
+  let user
+
+  function createFakeRes() {
+    return {
+      status: sinon.stub().returnsThis(),
+      send: sinon.spy(),
+      sendStatus: sinon.spy(),
+      json: sinon.spy()
+    }
+  }
+
+  function createAudioFile(filename, filePath, ino = '1') {
+    return {
+      ino,
+      duration: 120,
+      metadata: {
+        filename,
+        path: filePath,
+        size: 1024
+      }
+    }
+  }
+
+  beforeEach(async () => {
+    global.ServerSettings = {}
+    Database.sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false })
+    Database.sequelize.uppercaseFirst = (str) => (str ? `${str[0].toUpperCase()}${str.substr(1)}` : '')
+    await Database.buildModels()
+
+    sinon.stub(Logger, 'info')
+    sinon.stub(Logger, 'debug')
+    sinon.stub(Logger, 'warn')
+    sinon.stub(Logger, 'error')
+
+    library = await Database.libraryModel.create({ name: 'Podcasts', mediaType: 'podcast' })
+    libraryFolder = await Database.libraryFolderModel.create({ path: '/podcasts', libraryId: library.id })
+
+    podcast1 = await Database.podcastModel.create({
+      title: 'Podcast One',
+      explicit: false,
+      tags: ['tech'],
+      genres: []
+    })
+    podcastItem1 = await Database.libraryItemModel.create({
+      path: '/podcasts/podcast-one',
+      libraryFiles: [],
+      mediaId: podcast1.id,
+      mediaType: 'podcast',
+      libraryId: library.id,
+      libraryFolderId: libraryFolder.id
+    })
+
+    podcast2 = await Database.podcastModel.create({
+      title: 'Podcast Two',
+      explicit: true,
+      tags: ['restricted'],
+      genres: []
+    })
+    podcastItem2 = await Database.libraryItemModel.create({
+      path: '/podcasts/podcast-two',
+      libraryFiles: [],
+      mediaId: podcast2.id,
+      mediaType: 'podcast',
+      libraryId: library.id,
+      libraryFolderId: libraryFolder.id
+    })
+
+    episode1 = await Database.podcastEpisodeModel.create({
+      title: 'Ep 1',
+      podcastId: podcast1.id,
+      publishedAt: new Date('2024-01-01T00:00:00.000Z'),
+      audioFile: createAudioFile('ep1.mp3', '/podcasts/podcast-one/ep1.mp3', '101'),
+      chapters: [],
+      extraData: {}
+    })
+    episode2 = await Database.podcastEpisodeModel.create({
+      title: 'Ep 2',
+      podcastId: podcast1.id,
+      publishedAt: new Date('2024-02-01T00:00:00.000Z'),
+      audioFile: createAudioFile('ep2.mp3', '/podcasts/podcast-one/ep2.mp3', '102'),
+      chapters: [],
+      extraData: {}
+    })
+    episode3 = await Database.podcastEpisodeModel.create({
+      title: 'Ep 3',
+      podcastId: podcast2.id,
+      publishedAt: new Date('2024-03-01T00:00:00.000Z'),
+      audioFile: createAudioFile('ep3.mp3', '/podcasts/podcast-two/ep3.mp3', '103'),
+      chapters: [],
+      extraData: {}
+    })
+    episode4 = await Database.podcastEpisodeModel.create({
+      title: 'Ep 4',
+      podcastId: podcast2.id,
+      publishedAt: new Date('2024-04-01T00:00:00.000Z'),
+      audioFile: createAudioFile('ep4.mp3', '/podcasts/podcast-two/ep4.mp3', '104'),
+      chapters: [],
+      extraData: {}
+    })
+
+    user = await Database.userModel.create({
+      username: 'tester',
+      type: 'user',
+      isActive: true,
+      permissions: {
+        download: true,
+        update: true,
+        delete: false,
+        upload: false,
+        accessAllLibraries: true,
+        accessAllTags: true,
+        accessExplicitContent: true
+      }
+    })
+  })
+
+  afterEach(async () => {
+    sinon.restore()
+    await Database.sequelize.sync({ force: true })
+  })
+
+  it('returns episodes from all accessible podcast libraries newest-first with the queue payload', async () => {
+    const res = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: {} }, res)
+
+    expect(res.json.calledOnce).to.be.true
+    const { episodes } = res.json.firstCall.args[0]
+    expect(episodes.map((ep) => ep.id)).to.deep.equal([episode4.id, episode3.id, episode2.id, episode1.id])
+
+    expect(Object.keys(episodes[0]).sort()).to.deep.equal(['id', 'libraryItemId', 'mediaProgress', 'podcastId', 'publishedAt', 'title'])
+    expect(episodes[0].libraryItemId).to.equal(podcastItem2.id)
+    expect(episodes[0].podcastId).to.equal(podcast2.id)
+    expect(episodes[0].title).to.equal('Ep 4')
+    expect(episodes[0].publishedAt).to.equal(new Date('2024-04-01T00:00:00.000Z').valueOf())
+    expect(episodes[0].mediaProgress).to.equal(null)
+  })
+
+  it('scopes to the selected podcastIds', async () => {
+    const res = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: { podcastIds: `${podcast1.id}` } }, res)
+
+    const { episodes } = res.json.firstCall.args[0]
+    expect(episodes.map((ep) => ep.id)).to.deep.equal([episode2.id, episode1.id])
+  })
+
+  it('sorts oldest-first by publishedAt', async () => {
+    const res = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: { sort: 'oldest' } }, res)
+
+    const { episodes } = res.json.firstCall.args[0]
+    expect(episodes.map((ep) => ep.id)).to.deep.equal([episode1.id, episode2.id, episode3.id, episode4.id])
+  })
+
+  it('respects the limit param', async () => {
+    const res = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: { limit: '2' } }, res)
+
+    const { episodes } = res.json.firstCall.args[0]
+    expect(episodes.map((ep) => ep.id)).to.deep.equal([episode4.id, episode3.id])
+  })
+
+  it('filters unplayed episodes: never started, ignoring other users and book-scoped progress', async () => {
+    // Episode 1: finished -> excluded
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: episode1.id,
+      mediaItemType: 'podcastEpisode',
+      duration: 120,
+      currentTime: 120,
+      isFinished: true,
+      finishedAt: new Date()
+    })
+    // Episode 2: in progress -> excluded
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: episode2.id,
+      mediaItemType: 'podcastEpisode',
+      duration: 120,
+      currentTime: 30,
+      isFinished: false
+    })
+    // Episode 3: no progress for this user; a book-scoped row and another user's row must not match
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: episode3.id,
+      mediaItemType: 'book',
+      duration: 120,
+      currentTime: 60,
+      isFinished: false
+    })
+    const otherUser = await Database.userModel.create({
+      username: 'other',
+      type: 'user',
+      isActive: true,
+      permissions: {
+        accessAllLibraries: true,
+        accessAllTags: true,
+        accessExplicitContent: true
+      }
+    })
+    await Database.mediaProgressModel.create({
+      userId: otherUser.id,
+      mediaItemId: episode3.id,
+      mediaItemType: 'podcastEpisode',
+      duration: 120,
+      currentTime: 60,
+      isFinished: false
+    })
+    // Episode 4: progress row opened at 0 and never advanced -> unplayed
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: episode4.id,
+      mediaItemType: 'podcastEpisode',
+      duration: 120,
+      currentTime: 0,
+      isFinished: false
+    })
+
+    const res = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: { progress: 'unplayed' } }, res)
+
+    const { episodes } = res.json.firstCall.args[0]
+    expect(episodes.map((ep) => ep.id)).to.deep.equal([episode4.id, episode3.id])
+    expect(episodes[0].mediaProgress).to.deep.equal({ isFinished: false, currentTime: 0 })
+    expect(episodes[1].mediaProgress).to.equal(null)
+  })
+
+  it('filters in-progress episodes and includes the progress state', async () => {
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: episode1.id,
+      mediaItemType: 'podcastEpisode',
+      duration: 120,
+      currentTime: 120,
+      isFinished: true,
+      finishedAt: new Date()
+    })
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: episode2.id,
+      mediaItemType: 'podcastEpisode',
+      duration: 120,
+      currentTime: 30,
+      isFinished: false
+    })
+
+    const res = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: { progress: 'in-progress' } }, res)
+
+    const { episodes } = res.json.firstCall.args[0]
+    expect(episodes.map((ep) => ep.id)).to.deep.equal([episode2.id])
+    expect(episodes[0].mediaProgress).to.deep.equal({ isFinished: false, currentTime: 30 })
+  })
+
+  it('filters finished episodes and includes the progress state', async () => {
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: episode1.id,
+      mediaItemType: 'podcastEpisode',
+      duration: 120,
+      currentTime: 120,
+      isFinished: true,
+      finishedAt: new Date()
+    })
+    await Database.mediaProgressModel.create({
+      userId: user.id,
+      mediaItemId: episode2.id,
+      mediaItemType: 'podcastEpisode',
+      duration: 120,
+      currentTime: 30,
+      isFinished: false
+    })
+
+    const res = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: { progress: 'finished' } }, res)
+
+    const { episodes } = res.json.firstCall.args[0]
+    expect(episodes.map((ep) => ep.id)).to.deep.equal([episode1.id])
+    expect(episodes[0].mediaProgress).to.deep.equal({ isFinished: true, currentTime: 120 })
+  })
+
+  it('excludes episodes from explicit podcasts the user cannot access', async () => {
+    user.permissions = { ...user.permissions, accessExplicitContent: false }
+
+    const res = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: {} }, res)
+
+    const { episodes } = res.json.firstCall.args[0]
+    expect(episodes.map((ep) => ep.id)).to.deep.equal([episode2.id, episode1.id])
+  })
+
+  it('scopes to accessible libraries only', async () => {
+    user.permissions = {
+      ...user.permissions,
+      accessAllLibraries: false,
+      librariesAccessible: [library.id]
+    }
+
+    const allowedRes = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: {} }, allowedRes)
+    expect(allowedRes.json.firstCall.args[0].episodes).to.have.lengthOf(4)
+
+    user.permissions = {
+      ...user.permissions,
+      accessAllLibraries: false,
+      librariesAccessible: []
+    }
+
+    const deniedRes = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: {} }, deniedRes)
+    expect(deniedRes.json.firstCall.args[0].episodes).to.deep.equal([])
+  })
+
+  it('returns 400 for invalid query params without querying the database', async () => {
+    const findAllSpy = sinon.spy(Database.podcastEpisodeModel, 'findAll')
+
+    for (const query of [{ progress: 'started' }, { sort: 'title' }, { limit: 'abc' }, { podcastIds: ',,' }]) {
+      const res = createFakeRes()
+      await PodcastController.getResolvedEpisodes({ user, query }, res)
+      expect(res.status.calledOnceWith(400)).to.be.true
+    }
+
+    expect(findAllSpy.called).to.be.false
+  })
+
+  it('returns 500 when the database query throws', async () => {
+    sinon.stub(Database.podcastEpisodeModel, 'findAll').rejects(new Error('SQLITE_BUSY'))
+
+    const res = createFakeRes()
+    await PodcastController.getResolvedEpisodes({ user, query: {} }, res)
+
+    expect(res.status.calledOnceWith(500)).to.be.true
+    expect(res.send.calledOnceWith('Failed to resolve episodes')).to.be.true
+    expect(Logger.error.calledOnce).to.be.true
+  })
+})

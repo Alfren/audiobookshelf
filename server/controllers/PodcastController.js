@@ -33,6 +33,11 @@ const SUPPORTED_EPISODE_STRING_KEYS = ['title', 'subtitle', 'description', 'pubD
 const PODCAST_LIBRARY_ITEM_ATTRIBUTES = ['id', 'libraryId', 'mediaId', 'mediaType', 'path']
 const PODCAST_ACCESS_ATTRIBUTES = ['id', 'explicit', 'tags']
 
+const RESOLVED_EPISODES_PROGRESS_FILTERS = ['unplayed', 'in-progress', 'finished']
+const RESOLVED_EPISODES_SORTS = ['oldest', 'newest']
+const RESOLVED_EPISODES_DEFAULT_LIMIT = 100
+const RESOLVED_EPISODES_MAX_LIMIT = 500
+
 /**
  * Validate a non-empty array of `{ libraryItemId, episodeId }` entries (rejecting duplicates).
  *
@@ -68,6 +73,56 @@ function validateEpisodeBatchEntries(entries, { requirePayload = false } = {}) {
     libraryItemIds: [...libraryItemIdSet],
     episodeIds: [...episodeIdSet]
   }
+}
+
+/**
+ * Validate and normalize query params for GET /api/podcasts/episodes/resolved (server increment for #1477).
+ *
+ * @param {Record<string, any>} query
+ * @returns {{ errorStatus?: number, errorMessage?: string, podcastIds?: string[] | null, progress?: string | null, sort?: string, limit?: number }}
+ */
+function parseResolvedEpisodesQuery(query) {
+  let podcastIds = null
+  if (query.podcastIds !== undefined && query.podcastIds !== '') {
+    let rawIds
+    if (Array.isArray(query.podcastIds)) {
+      rawIds = query.podcastIds
+    } else if (typeof query.podcastIds === 'string') {
+      rawIds = query.podcastIds.split(',')
+    } else {
+      return { errorStatus: 400, errorMessage: 'Invalid podcastIds' }
+    }
+    const ids = rawIds.map((id) => (typeof id === 'string' ? id.trim() : '')).filter(Boolean)
+    if (!ids.length) return { errorStatus: 400, errorMessage: 'Invalid podcastIds' }
+    podcastIds = ids
+  }
+
+  let progress = null
+  if (query.progress !== undefined && query.progress !== '') {
+    if (!RESOLVED_EPISODES_PROGRESS_FILTERS.includes(query.progress)) {
+      return { errorStatus: 400, errorMessage: 'Invalid progress filter' }
+    }
+    progress = query.progress
+  }
+
+  let sort = 'newest'
+  if (query.sort !== undefined && query.sort !== '') {
+    if (!RESOLVED_EPISODES_SORTS.includes(query.sort)) {
+      return { errorStatus: 400, errorMessage: 'Invalid sort' }
+    }
+    sort = query.sort
+  }
+
+  let limit = RESOLVED_EPISODES_DEFAULT_LIMIT
+  if (query.limit !== undefined && query.limit !== '') {
+    const parsedLimit = Number(query.limit)
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
+      return { errorStatus: 400, errorMessage: 'Invalid limit' }
+    }
+    limit = Math.min(parsedLimit, RESOLVED_EPISODES_MAX_LIMIT)
+  }
+
+  return { podcastIds, progress, sort, limit }
 }
 
 /**
@@ -874,6 +929,44 @@ class PodcastController {
   }
 
   /**
+   * GET: /api/podcasts/episodes/resolved
+   * Resolve podcast episodes across selected podcasts (or all accessible podcast libraries)
+   * at read time, e.g. for a "Now Listening" queue. Server increment for #1477; no
+   * materialized rows or new model — played-state derives from the user's MediaProgress.
+   *
+   * Query params:
+   * - `podcastIds`: comma-separated podcast ids (omit to resolve across all accessible podcast libraries)
+   * - `progress`: `unplayed` | `in-progress` | `finished` (omit for all)
+   * - `sort`: `oldest` | `newest` by publishedAt (default `newest`)
+   * - `limit`: max episodes to return, capped at 500 (default 100)
+   *
+   * Responses:
+   * - `200`: `{ episodes: Array<{ id, libraryItemId, podcastId, title, publishedAt, mediaProgress }> }`
+   * - `400`: invalid query params
+   * - `500`: unexpected server/database error
+   *
+   * @param {RequestWithUser} req
+   * @param {Response} res
+   */
+  async getResolvedEpisodes(req, res) {
+    const parsed = parseResolvedEpisodesQuery(req.query)
+    if (parsed.errorStatus) return sendErrorResult(res, parsed)
+
+    try {
+      const episodes = await libraryItemsPodcastFilters.resolveEpisodes(req.user, {
+        podcastIds: parsed.podcastIds,
+        progress: parsed.progress,
+        sort: parsed.sort,
+        limit: parsed.limit
+      })
+      res.json({ episodes })
+    } catch (error) {
+      Logger.error(`[PodcastController] Failed to resolve episodes`, error)
+      return res.status(500).send('Failed to resolve episodes')
+    }
+  }
+
+  /**
    * PATCH: /api/podcasts/:id/episode/:episodeId
    *
    * @param {RequestWithLibraryItem} req
@@ -1018,3 +1111,4 @@ class PodcastController {
 module.exports = new PodcastController()
 module.exports.buildEpisodeUpdatePayload = buildEpisodeUpdatePayload
 module.exports.validateEpisodeBatchEntries = validateEpisodeBatchEntries
+module.exports.parseResolvedEpisodesQuery = parseResolvedEpisodesQuery

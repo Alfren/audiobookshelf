@@ -55,6 +55,8 @@ paths:
     $ref: './controllers/NotificationController.yaml#/paths/~1api~1notifications~1{id}~1test'
   /api/podcasts:
     $ref: './controllers/PodcastController.yaml#/paths/~1api~1podcasts'
+  /api/podcasts/episodes/resolved:
+    $ref: './controllers/PodcastController.yaml#/paths/~1api~1podcasts~1episodes~1resolved'
   /api/podcasts/feed:
     $ref: './controllers/PodcastController.yaml#/paths/~1api~1podcasts~1feed'
   /api/podcasts/opml/parse:

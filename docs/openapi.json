@@ -1538,6 +1538,133 @@
         }
       }
     },
+    "/api/podcasts/episodes/resolved": {
+      "get": {
+        "summary": "Resolve podcast episodes across podcasts",
+        "description": "Resolve podcast episodes across the given podcasts, or across all accessible podcast libraries when no podcast IDs are provided, for example to build a \"Now Listening\" queue. Played state is derived from the user's media progress.",
+        "operationId": "getResolvedEpisodes",
+        "tags": [
+          "Podcasts"
+        ],
+        "parameters": [
+          {
+            "name": "podcastIds",
+            "in": "query",
+            "description": "Podcast IDs to resolve episodes for, either comma-separated or as repeated query parameters. Omit to resolve across all accessible podcast libraries.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "progress",
+            "in": "query",
+            "description": "Filter episodes by progress state",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "unplayed",
+                "in-progress",
+                "finished"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort episodes by publish date",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "oldest",
+                "newest"
+              ],
+              "default": "newest"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of episodes to return, default 100, capped at 500",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successfully resolved episodes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "episodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "The episode ID"
+                          },
+                          "libraryItemId": {
+                            "type": "string",
+                            "description": "The library item ID of the podcast the episode belongs to"
+                          },
+                          "podcastId": {
+                            "type": "string",
+                            "description": "The podcast ID"
+                          },
+                          "title": {
+                            "type": "string",
+                            "description": "The episode title"
+                          },
+                          "publishedAt": {
+                            "type": "integer",
+                            "description": "The publish date as a Unix timestamp in milliseconds",
+                            "nullable": true
+                          },
+                          "mediaProgress": {
+                            "type": "object",
+                            "description": "The user's media progress for the episode, null if the episode has not been played",
+                            "nullable": true,
+                            "properties": {
+                              "isFinished": {
+                                "type": "boolean",
+                                "description": "Whether the episode is finished"
+                              },
+                              "currentTime": {
+                                "type": "number",
+                                "description": "The current playback position in seconds"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request, invalid query parameters"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        }
+      }
+    },
     "/api/podcasts/feed": {
       "post": {
         "summary": "Get podcast feed",

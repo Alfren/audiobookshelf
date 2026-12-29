@@ -353,6 +353,133 @@ module.exports = {
   },
 
   /**
+   * Resolve podcast episodes across podcasts at read time for queue building
+   * (server increment for #1477). Played-state semantics mirror
+   * getFilteredPodcastEpisodes / getRecentEpisodes:
+   * - unplayed: no media progress row for the user, or a row that is not finished with currentTime 0/absent
+   * - in-progress: media progress row with isFinished false and currentTime > 0
+   * - finished: media progress row with isFinished true
+   *
+   * @param {import('../../models/User')} user
+   * @param {object} [options]
+   * @param {string[] | null} [options.podcastIds] Restrict to these podcast ids; null resolves across all accessible podcast libraries
+   * @param {'unplayed' | 'in-progress' | 'finished' | null} [options.progress] Played-state filter; null returns all
+   * @param {'oldest' | 'newest'} [options.sort] Sort by publishedAt; default 'newest'
+   * @param {number} [options.limit] Max episodes to return; default 100
+   * @returns {Promise<Array<{ id: string, libraryItemId: string, podcastId: string, title: string, publishedAt: number | null, mediaProgress: { isFinished: boolean, currentTime: number } | null }>>}
+   */
+  async resolveEpisodes(user, { podcastIds = null, progress = null, sort = 'newest', limit = 100 } = {}) {
+    const userPermissionPodcastWhere = this.getUserPermissionPodcastWhereQuery(user)
+
+    // Scope episodes to podcast libraries the user can access
+    const libraryItemWhere = {
+      mediaType: 'podcast'
+    }
+    if (!user.permissions?.accessAllLibraries) {
+      const accessibleLibraryIds = user.permissions?.librariesAccessible || []
+      if (!accessibleLibraryIds.length) return []
+      libraryItemWhere.libraryId = {
+        [Sequelize.Op.in]: accessibleLibraryIds
+      }
+    }
+
+    const podcastEpisodeWhere = []
+    if (podcastIds?.length) {
+      podcastEpisodeWhere.push({
+        podcastId: {
+          [Sequelize.Op.in]: podcastIds
+        }
+      })
+    }
+
+    if (progress === 'unplayed') {
+      // Mirror getRecentEpisodes: no progress row for the user (isFinished null via left join)
+      // or a row that was never started (not finished and currentTime 0/absent)
+      podcastEpisodeWhere.push({
+        [Sequelize.Op.or]: [
+          {
+            '$mediaProgresses.isFinished$': null
+          },
+          {
+            '$mediaProgresses.isFinished$': false,
+            '$mediaProgresses.currentTime$': {
+              [Sequelize.Op.or]: [null, 0]
+            }
+          }
+        ]
+      })
+    } else if (progress === 'in-progress') {
+      // Mirror getFilteredPodcastEpisodes progress=in-progress
+      podcastEpisodeWhere.push(
+        {
+          '$mediaProgresses.isFinished$': false
+        },
+        {
+          '$mediaProgresses.currentTime$': {
+            [Sequelize.Op.gt]: 0
+          }
+        }
+      )
+    } else if (progress === 'finished') {
+      // Mirror getFilteredPodcastEpisodes progress=finished
+      podcastEpisodeWhere.push({
+        '$mediaProgresses.isFinished$': true
+      })
+    }
+
+    const findOptions = {
+      where: podcastEpisodeWhere,
+      replacements: userPermissionPodcastWhere.replacements,
+      include: [
+        {
+          model: Database.podcastModel,
+          required: true,
+          where: userPermissionPodcastWhere.podcastWhere,
+          include: [
+            {
+              model: Database.libraryItemModel,
+              required: true,
+              where: libraryItemWhere
+            }
+          ]
+        },
+        {
+          model: Database.mediaProgressModel,
+          where: {
+            userId: user.id
+          },
+          attributes: ['id', 'isFinished', 'currentTime'],
+          required: false
+        }
+      ],
+      order: sort === 'oldest' ? [['publishedAt', 'ASC']] : [['publishedAt', 'DESC']],
+      subQuery: false,
+      limit
+    }
+
+    const findAll = process.env.QUERY_PROFILING ? profile(Database.podcastEpisodeModel.findAll.bind(Database.podcastEpisodeModel)) : Database.podcastEpisodeModel.findAll.bind(Database.podcastEpisodeModel)
+
+    const episodes = await findAll(findOptions)
+
+    return episodes.map((ep) => {
+      const mediaProgress = ep.mediaProgresses?.[0]
+      return {
+        id: ep.id,
+        libraryItemId: ep.podcast.libraryItem.id,
+        podcastId: ep.podcastId,
+        title: ep.title,
+        publishedAt: ep.publishedAt?.valueOf() || null,
+        mediaProgress: mediaProgress
+          ? {
+              isFinished: !!mediaProgress.isFinished,
+              currentTime: mediaProgress.currentTime || 0
+            }
+          : null
+      }
+    })
+  },
+
+  /**
    * Search podcasts
    * @param {import('../../models/User')} user
    * @param {import('../../models/Library')} library
