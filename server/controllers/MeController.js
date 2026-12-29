@@ -129,6 +129,7 @@ class MeController {
 
   /**
    * GET: /api/me/bookmarks/:libraryItemId
+   * Optional query param "episode" restricts results to bookmarks for one podcast episode
    *
    * @param {RequestWithUser} req
    * @param {Response} res
@@ -144,7 +145,15 @@ class MeController {
       return res.sendStatus(403)
     }
 
-    const bookmarks = req.user.bookmarks?.filter((bookmark) => bookmark.libraryItemId === libraryItem.id).map((bookmark) => ({ ...bookmark })) || []
+    const episodeId = req.query.episode || null
+    const bookmarks =
+      req.user.bookmarks
+        ?.filter((bookmark) => {
+          if (bookmark.libraryItemId !== libraryItem.id) return false
+          if (episodeId) return bookmark.episodeId === episodeId
+          return true
+        })
+        .map((bookmark) => ({ ...bookmark })) || []
     res.json({ bookmarks })
   }
 
@@ -322,6 +331,7 @@ class MeController {
 
   /**
    * POST: /api/me/item/:id/bookmark
+   * Optional body field "episodeId" scopes the bookmark to a podcast episode
    *
    * @param {RequestWithUser} req
    * @param {Response} res
@@ -338,7 +348,7 @@ class MeController {
       return res.sendStatus(403)
     }
 
-    const { time, title } = req.body
+    const { time, title, episodeId } = req.body
     if (isNullOrNaN(time)) {
       Logger.error(`[MeController] createBookmark invalid time`, time)
       return res.status(400).send('Invalid time')
@@ -347,14 +357,19 @@ class MeController {
       Logger.error(`[MeController] createBookmark invalid title`, title)
       return res.status(400).send('Invalid title')
     }
+    if (episodeId !== undefined && episodeId !== null && (typeof episodeId !== 'string' || !episodeId)) {
+      Logger.error(`[MeController] createBookmark invalid episodeId`, episodeId)
+      return res.status(400).send('Invalid episodeId')
+    }
 
-    const bookmark = await req.user.createBookmark(req.params.id, time, title)
+    const bookmark = await req.user.createBookmark(req.params.id, time, title, episodeId || null)
     SocketAuthority.clientEmitter(req.user.id, 'user_updated', req.user.toOldJSONForBrowser())
     res.json(bookmark)
   }
 
   /**
    * PATCH: /api/me/item/:id/bookmark
+   * Optional body field "episodeId" scopes the bookmark to a podcast episode
    *
    * @param {RequestWithUser} req
    * @param {Response} res
@@ -371,7 +386,7 @@ class MeController {
       return res.sendStatus(403)
     }
 
-    const { time, title } = req.body
+    const { time, title, episodeId } = req.body
     if (isNullOrNaN(time)) {
       Logger.error(`[MeController] updateBookmark invalid time`, time)
       return res.status(400).send('Invalid time')
@@ -380,8 +395,12 @@ class MeController {
       Logger.error(`[MeController] updateBookmark invalid title`, title)
       return res.status(400).send('Invalid title')
     }
+    if (episodeId !== undefined && episodeId !== null && (typeof episodeId !== 'string' || !episodeId)) {
+      Logger.error(`[MeController] updateBookmark invalid episodeId`, episodeId)
+      return res.status(400).send('Invalid episodeId')
+    }
 
-    const bookmark = await req.user.updateBookmark(req.params.id, time, title)
+    const bookmark = await req.user.updateBookmark(req.params.id, time, title, episodeId || null)
     if (!bookmark) {
       Logger.error(`[MeController] updateBookmark not found for library item id "${req.params.id}" and time "${time}"`)
       return res.sendStatus(404)
@@ -393,6 +412,7 @@ class MeController {
 
   /**
    * DELETE: /api/me/item/:id/bookmark/:time
+   * Optional query param "episode" scopes the deletion to a podcast episode bookmark
    *
    * @param {RequestWithUser} req
    * @param {Response} res
@@ -413,13 +433,14 @@ class MeController {
     if (isNaN(time)) {
       return res.status(400).send('Invalid time')
     }
+    const episodeId = req.query.episode || null
 
-    if (!req.user.findBookmark(req.params.id, time)) {
+    if (!req.user.findBookmark(req.params.id, time, episodeId)) {
       Logger.error(`[MeController] removeBookmark not found`)
       return res.sendStatus(404)
     }
 
-    await req.user.removeBookmark(req.params.id, time)
+    await req.user.removeBookmark(req.params.id, time, episodeId)
 
     SocketAuthority.clientEmitter(req.user.id, 'user_updated', req.user.toOldJSONForBrowser())
     res.sendStatus(200)
