@@ -2156,7 +2156,7 @@
           "Series"
         ],
         "summary": "Update series",
-        "description": "Update a series by ID.",
+        "description": "Update a series by ID. Renaming to a name already used by another series in the same library is rejected with 409. The description is sanitized.",
         "requestBody": {
           "required": true,
           "description": "The series to update.",

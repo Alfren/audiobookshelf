@@ -6,6 +6,20 @@ const Database = require('../Database')
 const RssFeedManager = require('../managers/RssFeedManager')
 
 const libraryItemsBookFilters = require('../utils/queries/libraryItemsBookFilters')
+const htmlSanitizer = require('../utils/htmlSanitizer')
+const { getTitleIgnorePrefix } = require('../utils/index')
+
+/**
+ * @param {string} description
+ * @returns {string|null}
+ */
+function sanitizeSeriesDescription(description) {
+  const sanitizedDescription = htmlSanitizer.sanitize(description)
+  if (sanitizedDescription !== description) {
+    Logger.debug(`[SeriesController] Sanitized description from "${description}" to "${sanitizedDescription}"`)
+  }
+  return sanitizedDescription || null
+}
 
 /**
  * @typedef RequestUserObject
@@ -62,7 +76,10 @@ class SeriesController {
   }
 
   /**
-   * TODO: Currently unused in the client, should check for duplicate name
+   * PATCH: /api/series/:id
+   * Update series name and/or description.
+   * Renaming to a name already used by another series in the same library
+   * (case-insensitive) is rejected. The description is sanitized.
    *
    * @param {SeriesControllerRequest} req
    * @param {Response} res
@@ -78,9 +95,32 @@ class SeriesController {
     if (!Object.keys(payload).length) {
       return res.status(400).send('No valid fields to update')
     }
+
+    if (payload.description) {
+      payload.description = sanitizeSeriesDescription(payload.description)
+    }
+
+    if (payload.name !== undefined && payload.name !== req.series.name) {
+      // Reject renames that collide with another series in the same library (case-insensitive)
+      const existingSeries = await Database.seriesModel.getByNameAndLibrary(payload.name, req.series.libraryId)
+      if (existingSeries && existingSeries.id !== req.series.id) {
+        Logger.warn(`[SeriesController] Rejected rename of series "${req.series.id}" to "${payload.name}": name already used in library "${req.series.libraryId}"`)
+        return res.status(409).send('A series with that name already exists in this library')
+      }
+      // Keep the sort prefix in sync with the new name, same as series creation
+      payload.nameIgnorePrefix = getTitleIgnorePrefix(payload.name)
+    }
+
     req.series.set(payload)
     if (req.series.changed()) {
-      await req.series.save()
+      try {
+        await req.series.save()
+      } catch (error) {
+        if (error.name !== 'SequelizeUniqueConstraintError') throw error
+        // Race safety: a series with this name was created between the check above and this save
+        Logger.warn(`[SeriesController] Rename of series "${req.series.id}" hit the unique name constraint in library "${req.series.libraryId}"`)
+        return res.status(409).send('A series with that name already exists in this library')
+      }
       SocketAuthority.libraryEmitter('series_updated', req.series.toOldJSON(), req.series.libraryId)
     }
     res.json(req.series.toOldJSON())
