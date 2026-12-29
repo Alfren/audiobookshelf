@@ -325,17 +325,85 @@ class CollectionController {
     if (!bookIdsToAdd.length) {
       return res.status(400).send('Invalid request body')
     }
+    return this._addBooksByIds(req, res, bookIdsToAdd, false)
+  }
 
+  /**
+   * POST: /api/collections/:id/series/add
+   * Add all books of a series to a collection. Membership is static: books
+   * added to the series later do not join the collection automatically.
+   * Req.body { seriesId: <series id> }
+   *
+   * @param {CollectionControllerRequest} req
+   * @param {Response} res
+   */
+  async addSeriesToCollection(req, res) {
+    const seriesId = req.body?.seriesId
+    if (!seriesId || typeof seriesId !== 'string') {
+      return res.status(400).send('Invalid request body')
+    }
+
+    const series = await Database.seriesModel.findByPk(seriesId, {
+      attributes: ['id', 'libraryId']
+    })
+    if (!series) {
+      return res.status(404).send('Series not found')
+    }
+    if (series.libraryId !== req.collection.libraryId) {
+      return res.status(400).send('Series in different library')
+    }
+
+    // Resolve the library items of the books in this series that are in the
+    // collection's library. Books without a library item are skipped.
+    const books = await series.getBooks({
+      attributes: ['id'],
+      include: [
+        {
+          model: Database.libraryItemModel,
+          attributes: ['id'],
+          where: {
+            libraryId: req.collection.libraryId
+          }
+        }
+      ]
+    })
+    const libraryItemIds = books.map((book) => book.libraryItem?.id).filter((id) => !!id)
+    if (!libraryItemIds.length) {
+      // Empty series or no accessible books: no-op success
+      Logger.warn(`[CollectionController] addSeriesToCollection: No books to add for series ${seriesId}`)
+      const jsonExpanded = await req.collection.getOldJsonExpanded(req.user)
+      return res.json(jsonExpanded)
+    }
+
+    return this._addBooksByIds(req, res, libraryItemIds, true)
+  }
+
+  /**
+   * Add library items to a collection, skipping books already in the
+   * collection and appending new books in order. Shared by addBatch and
+   * addSeriesToCollection.
+   *
+   * @param {CollectionControllerRequest} req
+   * @param {Response} res
+   * @param {string[]} libraryItemIds
+   * @param {boolean} emptyIsSuccess - respond with success instead of 400 when no valid books are found
+   * @returns {Promise<void>}
+   */
+  async _addBooksByIds(req, res, libraryItemIds, emptyIsSuccess = false) {
     // Get library items associated with ids
     const libraryItems = await Database.libraryItemModel.findAll({
       attributes: ['id', 'mediaId', 'mediaType', 'libraryId'],
       where: {
-        id: bookIdsToAdd,
+        id: libraryItemIds,
         libraryId: req.collection.libraryId,
         mediaType: 'book'
       }
     })
     if (!libraryItems.length) {
+      if (emptyIsSuccess) {
+        const jsonExpanded = await req.collection.getOldJsonExpanded(req.user)
+        return res.json(jsonExpanded)
+      }
       return res.status(400).send('Invalid request body. No valid books')
     }
 
@@ -357,7 +425,7 @@ class CollectionController {
         })
         hasUpdated = true
       } else {
-        Logger.warn(`[CollectionController] addBatch: Library item ${libraryItem.id} already in collection`)
+        Logger.warn(`[CollectionController] _addBooksByIds: Library item ${libraryItem.id} already in collection`)
       }
     }
 
