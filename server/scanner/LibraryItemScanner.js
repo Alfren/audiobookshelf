@@ -15,6 +15,7 @@ const ScanLogger = require('./ScanLogger')
 const LibraryItem = require('../models/LibraryItem')
 const LibraryFile = require('../objects/files/LibraryFile')
 const SocketAuthority = require('../SocketAuthority')
+const NotificationManager = require('../managers/NotificationManager')
 
 class LibraryItemScanner {
   constructor() {}
@@ -192,6 +193,8 @@ class LibraryItemScanner {
     }
     if (newLibraryItem) {
       libraryScan.addLog(LogLevel.INFO, `Created new library item "${newLibraryItem.relPath}" with id "${newLibraryItem.id}"`)
+      // Fire-and-forget: notify consumers (e.g., Apprise/webhook) about the newly added item
+      NotificationManager.onItemsAdded([newLibraryItem])
     }
     return newLibraryItem
   }

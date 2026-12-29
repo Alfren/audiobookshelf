@@ -15,6 +15,46 @@ class NotificationManager {
   }
 
   /**
+   * Triggers a notification for each library item added during a library scan
+   *
+   * @param {import('../models/LibraryItem')[]} libraryItems
+   */
+  async onItemsAdded(libraryItems) {
+    if (!Database.notificationSettings.isUseable) return
+
+    if (!Database.notificationSettings.getHasActiveNotificationsForEvent('onItemsAdded')) {
+      Logger.debug(`[NotificationManager] onItemsAdded: No active notifications`)
+      return
+    }
+
+    for (const libraryItem of libraryItems) {
+      Logger.debug(`[NotificationManager] onItemsAdded: Item "${libraryItem.media?.title}"`)
+      const library = await Database.libraryModel.findByPk(libraryItem.libraryId)
+      const media = libraryItem.media
+      const eventData = {
+        libraryItemId: libraryItem.id,
+        libraryId: libraryItem.libraryId,
+        libraryName: library?.name || 'Unknown',
+        mediaType: libraryItem.mediaType || '',
+        title: media?.title || 'Unknown Title',
+        tags: (media?.tags || []).join(', '),
+        // Books have an authors association, podcasts have a single author string
+        authors: Array.isArray(media?.authors)
+          ? media.authors
+              .map((au) => au?.name)
+              .filter(Boolean)
+              .join(', ')
+          : media?.author || '',
+        description: media?.description || '',
+        genres: (media?.genres || []).join(', '),
+        publishedYear: media?.publishedYear || '',
+        addedAt: libraryItem.createdAt ? new Date(libraryItem.createdAt).toISOString() : new Date().toISOString()
+      }
+      this.triggerNotification('onItemsAdded', eventData)
+    }
+  }
+
+  /**
    *
    * @param {import('../models/LibraryItem')} libraryItem
    * @param {import('../models/PodcastEpisode')} episode

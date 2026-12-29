@@ -3,6 +3,30 @@ const { version } = require('../../package.json')
 module.exports.notificationData = {
   events: [
     {
+      name: 'onItemsAdded',
+      requiresLibrary: true,
+      description: 'Triggered when a new item is added to a library during a scan',
+      descriptionKey: 'NotificationOnItemsAddedDescription',
+      variables: ['libraryItemId', 'libraryId', 'libraryName', 'mediaType', 'title', 'tags', 'authors', 'description', 'genres', 'publishedYear', 'addedAt'],
+      defaults: {
+        title: 'New Item Added',
+        body: '{{title}} has been added to the {{libraryName}} library.'
+      },
+      testData: {
+        libraryItemId: 'li_notification_test',
+        libraryId: 'lib_test',
+        libraryName: 'Audiobooks',
+        mediaType: 'book',
+        title: 'ABS Test Book',
+        tags: 'TestTag1, TestTag2',
+        authors: 'Author1, Author2',
+        description: 'Description of the ABS Test Book belongs here.',
+        genres: 'TestGenre1, TestGenre2',
+        publishedYear: '2020',
+        addedAt: '2026-01-01T12:00:00.000Z'
+      }
+    },
+    {
       name: 'onPodcastEpisodeDownloaded',
       requiresLibrary: true,
       libraryMediaType: 'podcast',
