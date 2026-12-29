@@ -123,6 +123,7 @@ class User extends Model {
   static permissionMapping = {
     canDownload: 'download',
     canUpload: 'upload',
+    canManagePodcasts: 'managePodcasts',
     canDelete: 'delete',
     canUpdate: 'update',
     canAccessExplicitContent: 'accessExplicitContent',
@@ -169,6 +170,7 @@ class User extends Model {
       update: type === 'root' || type === 'admin',
       delete: type === 'root',
       upload: type === 'root' || type === 'admin',
+      managePodcasts: type === 'root' || type === 'admin',
       createEreader: type === 'root' || type === 'admin',
       accessAllLibraries: true,
       accessAllTags: true,
@@ -559,6 +561,9 @@ class User extends Model {
   }
   get canUpload() {
     return !!this.permissions?.upload && this.isActive
+  }
+  get canManagePodcasts() {
+    return !!this.permissions?.managePodcasts && this.isActive
   }
   /** @type {string|null} */
   get authOpenIDSub() {

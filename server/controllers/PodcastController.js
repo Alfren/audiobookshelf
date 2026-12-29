@@ -288,7 +288,7 @@ class PodcastController {
    * @param {Response} res
    */
   async create(req, res) {
-    if (!req.user.isAdminOrUp) {
+    if (!req.user.isAdminOrUp && !req.user.canManagePodcasts) {
       Logger.error(`[PodcastController] Non-admin user "${req.user.username}" attempted to create podcast`)
       return res.sendStatus(403)
     }
@@ -448,7 +448,7 @@ class PodcastController {
    * @param {Response} res
    */
   async getPodcastFeed(req, res) {
-    if (!req.user.isAdminOrUp) {
+    if (!req.user.isAdminOrUp && !req.user.canManagePodcasts) {
       Logger.error(`[PodcastController] Non-admin user "${req.user.username}" attempted to get podcast feed`)
       return res.sendStatus(403)
     }
@@ -474,7 +474,7 @@ class PodcastController {
    * @param {Response} res
    */
   async getFeedsFromOPMLText(req, res) {
-    if (!req.user.isAdminOrUp) {
+    if (!req.user.isAdminOrUp && !req.user.canManagePodcasts) {
       Logger.error(`[PodcastController] Non-admin user "${req.user.username}" attempted to get feeds from opml`)
       return res.sendStatus(403)
     }
@@ -497,7 +497,7 @@ class PodcastController {
    * @param {Response} res
    */
   async bulkCreatePodcastsFromOpmlFeedUrls(req, res) {
-    if (!req.user.isAdminOrUp) {
+    if (!req.user.isAdminOrUp && !req.user.canManagePodcasts) {
       Logger.error(`[PodcastController] Non-admin user "${req.user.username}" attempted to bulk create podcasts`)
       return res.sendStatus(403)
     }
@@ -532,7 +532,7 @@ class PodcastController {
    * @param {Response} res
    */
   async checkNewEpisodes(req, res) {
-    if (!req.user.isAdminOrUp) {
+    if (!req.user.isAdminOrUp && !req.user.canManagePodcasts) {
       Logger.error(`[PodcastController] Non-admin user "${req.user.username}" attempted to check/download episodes`)
       return res.sendStatus(403)
     }
@@ -559,7 +559,7 @@ class PodcastController {
    * @param {Response} res
    */
   clearEpisodeDownloadQueue(req, res) {
-    if (!req.user.isAdminOrUp) {
+    if (!req.user.isAdminOrUp && !req.user.canManagePodcasts) {
       Logger.error(`[PodcastController] Non-admin user "${req.user.username}" attempting to clear download queue`)
       return res.sendStatus(403)
     }
@@ -615,7 +615,7 @@ class PodcastController {
    * @param {Response} res
    */
   async downloadEpisodes(req, res) {
-    if (!req.user.isAdminOrUp) {
+    if (!req.user.isAdminOrUp && !req.user.canManagePodcasts) {
       Logger.error(`[PodcastController] Non-admin user "${req.user.username}" attempted to download episodes`)
       return res.sendStatus(403)
     }
@@ -638,7 +638,7 @@ class PodcastController {
    * @param {Response} res
    */
   async quickMatchEpisodes(req, res) {
-    if (!req.user.isAdminOrUp) {
+    if (!req.user.isAdminOrUp && !req.user.canManagePodcasts) {
       Logger.error(`[PodcastController] Non-admin user "${req.user.username}" attempted to download episodes`)
       return res.sendStatus(403)
     }

@@ -5,6 +5,7 @@ const sinon = require('sinon')
 const Database = require('../../../server/Database')
 const PodcastController = require('../../../server/controllers/PodcastController')
 const Logger = require('../../../server/Logger')
+const Scanner = require('../../../server/scanner/Scanner')
 const SocketAuthority = require('../../../server/SocketAuthority')
 const fs = require('../../../server/libs/fsExtra')
 const libraryItemsPodcastFilters = require('../../../server/utils/queries/libraryItemsPodcastFilters')
@@ -160,20 +161,14 @@ describe('PodcastController.validateEpisodeBatchEntries', () => {
   })
 
   it('requires a non-null payload object on every entry when requirePayload is true', () => {
-    for (const entries of [
-      [{ libraryItemId: 'li1', episodeId: 'ep1' }],
-      [{ libraryItemId: 'li1', episodeId: 'ep1', payload: null }],
-      [{ libraryItemId: 'li1', episodeId: 'ep1', payload: 'bad' }]
-    ]) {
+    for (const entries of [[{ libraryItemId: 'li1', episodeId: 'ep1' }], [{ libraryItemId: 'li1', episodeId: 'ep1', payload: null }], [{ libraryItemId: 'li1', episodeId: 'ep1', payload: 'bad' }]]) {
       expect(validateEpisodeBatchEntries(entries, { requirePayload: true })).to.deep.equal({
         errorStatus: 400,
         errorMessage: 'Invalid payload'
       })
     }
 
-    expect(
-      validateEpisodeBatchEntries([{ libraryItemId: 'li1', episodeId: 'ep1', payload: { title: 'A' } }], { requirePayload: true })
-    ).to.deep.equal({ libraryItemIds: ['li1'], episodeIds: ['ep1'] })
+    expect(validateEpisodeBatchEntries([{ libraryItemId: 'li1', episodeId: 'ep1', payload: { title: 'A' } }], { requirePayload: true })).to.deep.equal({ libraryItemIds: ['li1'], episodeIds: ['ep1'] })
   })
 
   it('returns deduplicated libraryItemIds and episodeIds for valid entries', () => {
@@ -973,5 +968,232 @@ describe('PodcastController batch episode endpoints', () => {
       expect(res.send.calledOnceWith('Download failed')).to.be.true
       expect(Logger.error.calledOnce).to.be.true
     })
+  })
+})
+
+describe('PodcastController managePodcasts permission', () => {
+  let podcastItem
+  let plainUser
+  let podcastManagerUser
+  let adminUser
+  let originalPodcastManager
+
+  function createFakeRes() {
+    return {
+      status: sinon.stub().returnsThis(),
+      send: sinon.spy(),
+      sendStatus: sinon.spy(),
+      json: sinon.spy()
+    }
+  }
+
+  // Plain object stands in for a middleware-resolved library item: everything
+  // past the permission gate either fails request validation or hits a stubbed
+  // manager, so no expanded DB entity is needed.
+  function createReqLibraryItem() {
+    return {
+      id: podcastItem.id,
+      media: {
+        feedURL: 'https://example.com/feed.xml',
+        title: 'Podcast One'
+      }
+    }
+  }
+
+  const gatedEndpoints = [
+    {
+      name: 'create',
+      invoke: (user, res) => PodcastController.create({ user, body: {} }, res),
+      expectAllowed: (res) => {
+        expect(res.status.calledOnceWith(400)).to.be.true
+        expect(res.send.calledOnceWith('Invalid request body. "media" and "media.metadata" are required')).to.be.true
+      }
+    },
+    {
+      name: 'getPodcastFeed',
+      invoke: (user, res) => PodcastController.getPodcastFeed({ user, body: {} }, res),
+      expectAllowed: (res) => {
+        expect(res.status.calledOnceWith(400)).to.be.true
+        expect(res.send.calledOnceWith('Invalid request body. "rssFeed" must be a valid URL')).to.be.true
+      }
+    },
+    {
+      name: 'getFeedsFromOPMLText',
+      invoke: (user, res) => PodcastController.getFeedsFromOPMLText({ user, body: {} }, res),
+      expectAllowed: (res) => expect(res.sendStatus.calledOnceWith(400)).to.be.true
+    },
+    {
+      name: 'bulkCreatePodcastsFromOpmlFeedUrls',
+      invoke: (user, res) => PodcastController.bulkCreatePodcastsFromOpmlFeedUrls({ user, body: {} }, res),
+      expectAllowed: (res) => {
+        expect(res.status.calledOnceWith(400)).to.be.true
+        expect(res.send.calledOnceWith('Invalid request body. "feeds" must be an array of RSS feed URLs')).to.be.true
+      }
+    },
+    {
+      name: 'checkNewEpisodes',
+      invoke: (user, res) => PodcastController.checkNewEpisodes({ user, libraryItem: createReqLibraryItem(), query: {} }, res),
+      expectAllowed: (res) => {
+        expect(PodcastController.podcastManager.checkAndDownloadNewEpisodes.calledOnce).to.be.true
+        expect(res.json.calledOnceWith({ episodes: [] })).to.be.true
+      }
+    },
+    {
+      name: 'clearEpisodeDownloadQueue',
+      invoke: (user, res) => PodcastController.clearEpisodeDownloadQueue({ user, libraryItem: createReqLibraryItem() }, res),
+      expectAllowed: (res) => {
+        expect(PodcastController.podcastManager.clearDownloadQueue.calledOnce).to.be.true
+        expect(res.sendStatus.calledOnceWith(200)).to.be.true
+      }
+    },
+    {
+      name: 'downloadEpisodes',
+      invoke: (user, res) => PodcastController.downloadEpisodes({ user, libraryItem: createReqLibraryItem(), body: [] }, res),
+      expectAllowed: (res) => expect(res.sendStatus.calledOnceWith(400)).to.be.true
+    },
+    {
+      name: 'quickMatchEpisodes',
+      invoke: (user, res) => PodcastController.quickMatchEpisodes({ user, libraryItem: createReqLibraryItem(), query: {} }, res),
+      expectAllowed: (res) => {
+        expect(Scanner.quickMatchPodcastEpisodes.calledOnce).to.be.true
+        expect(res.json.calledOnceWith({ numEpisodesUpdated: 0 })).to.be.true
+      }
+    }
+  ]
+
+  beforeEach(async () => {
+    global.ServerSettings = {}
+    Database.sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false })
+    Database.sequelize.uppercaseFirst = (str) => (str ? `${str[0].toUpperCase()}${str.substr(1)}` : '')
+    await Database.buildModels()
+
+    sinon.stub(Logger, 'info')
+    sinon.stub(Logger, 'debug')
+    sinon.stub(Logger, 'warn')
+    sinon.stub(Logger, 'error')
+
+    originalPodcastManager = PodcastController.podcastManager
+    PodcastController.podcastManager = {
+      checkAndDownloadNewEpisodes: sinon.stub().resolves([]),
+      clearDownloadQueue: sinon.stub(),
+      createPodcastsFromFeedUrls: sinon.stub(),
+      getParsedOPMLFileFeeds: sinon.stub().returns([])
+    }
+    sinon.stub(Scanner, 'quickMatchPodcastEpisodes').resolves(0)
+
+    const library = await Database.libraryModel.create({ name: 'Podcasts', mediaType: 'podcast' })
+    const libraryFolder = await Database.libraryFolderModel.create({ path: '/podcasts', libraryId: library.id })
+    const podcast = await Database.podcastModel.create({
+      title: 'Podcast One',
+      explicit: false,
+      tags: [],
+      genres: [],
+      feedURL: 'https://example.com/feed.xml'
+    })
+    podcastItem = await Database.libraryItemModel.create({
+      path: '/podcasts/podcast-one',
+      libraryFiles: [],
+      mediaId: podcast.id,
+      mediaType: 'podcast',
+      libraryId: library.id,
+      libraryFolderId: libraryFolder.id
+    })
+
+    const userDefaults = Database.userModel.getDefaultPermissionsForUserType('user')
+    plainUser = await Database.userModel.create({
+      username: 'plain-user',
+      type: 'user',
+      isActive: true,
+      permissions: { ...userDefaults }
+    })
+    podcastManagerUser = await Database.userModel.create({
+      username: 'podcast-manager',
+      type: 'user',
+      isActive: true,
+      permissions: { ...userDefaults, managePodcasts: true }
+    })
+    // Explicitly deny the flag: admins must pass the gate via isAdminOrUp alone
+    adminUser = await Database.userModel.create({
+      username: 'admin-user',
+      type: 'admin',
+      isActive: true,
+      permissions: { ...Database.userModel.getDefaultPermissionsForUserType('admin'), managePodcasts: false }
+    })
+  })
+
+  afterEach(async () => {
+    PodcastController.podcastManager = originalPodcastManager
+    sinon.restore()
+    await Database.sequelize.sync({ force: true })
+  })
+
+  it('defaults managePodcasts to true for root/admin and false for user/guest', () => {
+    const getDefaultPermissionsForUserType = Database.userModel.getDefaultPermissionsForUserType
+    expect(getDefaultPermissionsForUserType('root').managePodcasts).to.be.true
+    expect(getDefaultPermissionsForUserType('admin').managePodcasts).to.be.true
+    expect(getDefaultPermissionsForUserType('user').managePodcasts).to.be.false
+    expect(getDefaultPermissionsForUserType('guest').managePodcasts).to.be.false
+  })
+
+  it('canManagePodcasts getter requires the flag and an active user', async () => {
+    expect(plainUser.canManagePodcasts).to.be.false
+    expect(podcastManagerUser.canManagePodcasts).to.be.true
+
+    const inactiveManager = await Database.userModel.create({
+      username: 'inactive-manager',
+      type: 'user',
+      isActive: false,
+      permissions: { ...Database.userModel.getDefaultPermissionsForUserType('user'), managePodcasts: true }
+    })
+    expect(inactiveManager.canManagePodcasts).to.be.false
+  })
+
+  it('returns 403 on all gated endpoints for a non-admin user without managePodcasts', async () => {
+    for (const { name, invoke } of gatedEndpoints) {
+      const res = createFakeRes()
+      await invoke(plainUser, res)
+      expect(res.sendStatus.calledOnceWith(403), `${name} should return 403`).to.be.true
+      expect(res.json.called, `${name} should not respond with json`).to.be.false
+    }
+  })
+
+  it('returns 403 on create for a legacy user without the managePodcasts flag', async () => {
+    const legacyUser = await Database.userModel.create({
+      username: 'legacy-user',
+      type: 'user',
+      isActive: true,
+      permissions: {
+        download: true,
+        update: true,
+        delete: false,
+        upload: false,
+        accessAllLibraries: true,
+        accessAllTags: true,
+        accessExplicitContent: true
+      }
+    })
+    expect(legacyUser.canManagePodcasts).to.be.false
+
+    const res = createFakeRes()
+    await PodcastController.create({ user: legacyUser, body: {} }, res)
+    expect(res.sendStatus.calledOnceWith(403)).to.be.true
+  })
+
+  it('allows a non-admin user with managePodcasts past all gated endpoints', async () => {
+    for (const { name, invoke, expectAllowed } of gatedEndpoints) {
+      const res = createFakeRes()
+      await invoke(podcastManagerUser, res)
+      expect(res.sendStatus.calledWith(403), `${name} should not return 403`).to.be.false
+      expectAllowed(res)
+    }
+  })
+
+  it('allows an admin user past all gated endpoints regardless of the managePodcasts flag', async () => {
+    for (const { name, invoke, expectAllowed } of gatedEndpoints) {
+      const res = createFakeRes()
+      await invoke(adminUser, res)
+      expect(res.sendStatus.calledWith(403), `${name} should not return 403`).to.be.false
+      expectAllowed(res)
+    }
   })
 })
